@@ -10,15 +10,24 @@ export class MountainTrack {
 
   constructor() {
     const control = [
-      [200, 195, 80], [200, 190, -50], [150, 181, -140], [30, 172, -170],
-      [-100, 165, -145], [-200, 158, -170], [-230, 150, -240], [-170, 142, -300],
-      [-60, 134, -300], [80, 126, -270], [190, 118, -295], [230, 110, -370],
-      [170, 102, -440], [40, 94, -450], [-90, 86, -425], [-210, 78, -455],
-      [-260, 70, -530], [-220, 62, -605], [-100, 54, -625], [20, 46, -590],
-      [150, 38, -615], [220, 30, -695], [180, 23, -780], [60, 16, -805],
-      [-60, 9, -780], [-180, 3, -810], [-230, -3, -890], [-160, -9, -965],
-      [-30, -15, -985], [100, -19, -955], [210, -23, -1000],
-    ].map(([x, y, z]) => new Vector3(x, y, z));
+      [110, 435], [111, 418], [113, 399], [117, 382], [123, 366], [128, 350],
+      [127, 338], [120, 328], [110, 323], [103, 326], [100, 335], [103, 345],
+      [111, 354], [122, 363], [134, 371], [146, 372], [153, 365], [150, 354],
+      [144, 341], [141, 328], [142, 311], [155, 300], [165, 285],
+      [181, 267], [202, 251], [224, 239], [249, 234], [261, 225], [255, 214],
+      [241, 208], [224, 210], [211, 207], [195, 208], [181, 211], [169, 207],
+      [160, 208], [156, 216], [155, 228], [158, 238], [166, 237], [175, 228],
+      [183, 221], [198, 220], [218, 222], [238, 223], [254, 220], [266, 213],
+      [278, 213], [291, 220], [298, 217], [297, 208], [287, 199], [274, 192],
+      [264, 186], [263, 176], [262, 166], [254, 162], [240, 160], [230, 157],
+      [227, 147], [228, 133], [232, 126], [240, 126], [246, 132], [252, 129],
+      [255, 120], [262, 114], [264, 104], [260, 93], [252, 83], [249, 75],
+      [251, 67], [266, 67], [286, 69], [307, 72], [325, 77], [331, 82],
+      [327, 89], [319, 96], [317, 106], [318, 116], [322, 123], [331, 123],
+      [341, 117], [350, 112], [359, 112], [367, 116], [371, 125], [377, 132],
+      [384, 134], [390, 129], [391, 119], [392, 109], [397, 101], [401, 101],
+      [404, 111], [404, 116],
+    ].map(([x, z]) => new Vector3((x - 250) * 3.2, 195 - (435 - z) * .65, (z - 435) * 3.2));
     const curve = new CatmullRomCurve3(control, false, 'centripetal');
     this.length = curve.getLength();
     const count = Math.ceil(this.length / 3);
@@ -45,8 +54,44 @@ export class MountainTrack {
       const d = (p.x - x) ** 2 + (p.z - z) ** 2;
       if (d < square) { best = i; square = d; }
     }
-    const p = this.points[best];
-    return { point: p, index: best, offset: (x - p.x) * p.nx + (z - p.z) * p.nz, distance: Math.sqrt(square) };
+    let bestPoint = this.points[best];
+    for (let i = Math.max(start, best - 1); i <= Math.min(end - 1, best); i++) {
+      const a = this.points[i], b = this.points[i + 1];
+      const dx = b.x - a.x, dz = b.z - a.z;
+      const lengthSquared = dx * dx + dz * dz;
+      const t = lengthSquared ? Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / lengthSquared)) : 0;
+      const px = a.x + dx * t, pz = a.z + dz * t;
+      const d = (px - x) ** 2 + (pz - z) ** 2;
+      if (d < square) {
+        square = d;
+        best = t < .5 ? i : i + 1;
+        const nx = a.nx + (b.nx - a.nx) * t, nz = a.nz + (b.nz - a.nz) * t;
+        const normalLength = Math.hypot(nx, nz) || 1;
+        bestPoint = {
+          x: px, y: a.y + (b.y - a.y) * t, z: pz,
+          nx: nx / normalLength, nz: nz / normalLength,
+          distance: a.distance + (b.distance - a.distance) * t,
+        };
+      }
+    }
+    return { point: bestPoint, index: best, offset: (x - bestPoint.x) * bestPoint.nx + (z - bestPoint.z) * bestPoint.nz, distance: Math.sqrt(square) };
+  }
+
+  contactPose(x: number, z: number, heading: number, frontOffset: number, rearOffset: number, previous?: number) {
+    const wheelbase = frontOffset - rearOffset;
+    if (Math.abs(wheelbase) < 1e-6) throw new RangeError('Front and rear axles must be separated');
+    const fx = Math.sin(heading), fz = Math.cos(heading);
+    let pitch = 0;
+    let front = this.closest(x + fx * frontOffset, z + fz * frontOffset, previous).point;
+    let rear = this.closest(x + fx * rearOffset, z + fz * rearOffset, previous).point;
+    for (let i = 0; i < 5; i++) {
+      const horizontalScale = Math.cos(pitch);
+      front = this.closest(x + fx * frontOffset * horizontalScale, z + fz * frontOffset * horizontalScale, previous).point;
+      rear = this.closest(x + fx * rearOffset * horizontalScale, z + fz * rearOffset * horizontalScale, previous).point;
+      pitch = Math.asin(Math.max(-.95, Math.min(.95, (rear.y - front.y) / wheelbase)));
+    }
+    const y = (front.y + Math.sin(pitch) * frontOffset + rear.y + Math.sin(pitch) * rearOffset) / 2;
+    return { y, pitch };
   }
 
   spawn(index = 5, reverse = false) {

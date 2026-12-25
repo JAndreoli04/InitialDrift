@@ -43,7 +43,7 @@ function tireWear(track: MountainTrack) {
     const bend = Math.abs(before.nx * after.nz - before.nz * after.nx);
     if (bend < .08) continue;
     for (const side of [-1, 1]) for (const lane of [-1, 1]) {
-      const offset = lane * 2.9 + side * .72;
+      const offset = lane + side * .35;
       const a = positions.length / 3;
       for (const [point, shift] of [[p,-.10],[p,.10],[q,-.10],[q,.10]] as const) {
         positions.push(point.x + point.nx * (offset + shift), point.y + .033, point.z + point.nz * (offset + shift));
@@ -58,6 +58,55 @@ function tireWear(track: MountainTrack) {
   geometry.setAttribute('color',new THREE.Float32BufferAttribute(colors,4)); geometry.setIndex(indices); geometry.computeVertexNormals();
   const material = new THREE.MeshBasicMaterial({ vertexColors:true, transparent:true, depthWrite:false, side:THREE.DoubleSide });
   return new THREE.Mesh(geometry,material);
+}
+
+function drainageGutters(track: MountainTrack, side: -1 | 1) {
+  const positions: number[] = [], indices: number[] = [], grooves: number[] = [];
+  const edge = ROAD_WIDTH / 2 + .1, width = .95;
+  let run: typeof track.points = [];
+  const flush = () => {
+    if (run.length > 1) {
+      const start = positions.length / 3;
+      for (const p of run) {
+        for (const offset of [edge, edge + width]) positions.push(p.x + p.nx * side * offset, p.y + .035, p.z + p.nz * side * offset);
+      }
+      for (let i = 0; i < run.length - 1; i++) {
+        const a = start + i * 2;
+        indices.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
+      }
+    }
+    run = [];
+  };
+  track.points.forEach((p, i) => {
+    if (i < 8 || i >= track.points.length - 8) { flush(); return; }
+    const before = track.points[i - 8], after = track.points[i + 8];
+    const bend = before.nx * after.nz - before.nz * after.nx;
+    if (Math.abs(bend) <= .2 || -Math.sign(bend) !== side) { flush(); return; }
+    run.push(p);
+    if (i % 6 === 0) {
+      const tx = -p.nz, tz = p.nx;
+      for (const offset of [edge + .06, edge + width - .06]) for (const along of [-.045, .045]) {
+        grooves.push(p.x + p.nx * side * offset + tx * along, p.y + .055, p.z + p.nz * side * offset + tz * along);
+      }
+    }
+  });
+  flush();
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setIndex(indices); geometry.computeVertexNormals();
+  const channel = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ color: '#858b83', roughness: .96, side: THREE.DoubleSide }));
+  channel.receiveShadow = true;
+
+  const groovePositions: number[] = [];
+  for (let i = 0; i < grooves.length; i += 12) groovePositions.push(...grooves.slice(i, i + 12));
+  const grooveIndices: number[] = [];
+  for (let i = 0; i < groovePositions.length / 3; i += 4) grooveIndices.push(i, i + 1, i + 2, i + 1, i + 3, i + 2);
+  const grooveGeometry = new THREE.BufferGeometry();
+  grooveGeometry.setAttribute('position', new THREE.Float32BufferAttribute(groovePositions, 3));
+  grooveGeometry.setIndex(grooveIndices);
+  const groove = new THREE.Mesh(grooveGeometry, new THREE.MeshBasicMaterial({ color: '#454b47', side: THREE.DoubleSide }));
+  return new THREE.Group().add(channel, groove);
 }
 
 function signTexture(title: string, subtitle: string) {
@@ -82,9 +131,10 @@ export function createWorld(track: MountainTrack, low: boolean) {
   const centerline = new THREE.MeshStandardMaterial({color:'#c38e44',roughness:.95,alphaMap:wear,transparent:true});
   world.add(ribbon(track, -ROAD_WIDTH / 2 - 1.5, ROAD_WIDTH / 2 + 1.5, -.035, shoulder));
   world.add(ribbon(track, -ROAD_WIDTH / 2, ROAD_WIDTH / 2, .012, asphalt));
-  for (const offset of [-6.56, 6.56]) world.add(ribbon(track, offset - .065, offset + .065, .026, white, true));
+  for (const offset of [-1, 1]) world.add(ribbon(track, offset * (ROAD_WIDTH / 2 - .27) - .065, offset * (ROAD_WIDTH / 2 - .27) + .065, .026, white, true));
   world.add(ribbon(track, -.085, .085, .028, centerline, true));
   world.add(tireWear(track));
+  world.add(drainageGutters(track, -1), drainageGutters(track, 1));
 
   for (const i of [0, track.points.length - 1]) {
     const p = track.points[i];

@@ -130,10 +130,24 @@ export class GameRuntime {
   private syncModel(dt: number, alpha: number) {
     const v = this.vehicle;
     const p = this.previousPose;
-    this.carModel.position.set(THREE.MathUtils.lerp(p.x, v.x, alpha), THREE.MathUtils.lerp(p.y, v.y, alpha) + .08, THREE.MathUtils.lerp(p.z, v.z, alpha));
-    this.carModel.rotation.y = p.heading + Math.atan2(Math.sin(v.heading - p.heading), Math.cos(v.heading - p.heading)) * alpha;
-    this.carModel.rotation.z = -v.steering * Math.min(Math.abs(v.speed) / 400, .035);
-    for (const wheel of this.carModel.userData.wheels as THREE.Group[]) wheel.rotation.x += v.speed * dt / .36;
+    const x = THREE.MathUtils.lerp(p.x, v.x, alpha), z = THREE.MathUtils.lerp(p.z, v.z, alpha);
+    const heading = p.heading + Math.atan2(Math.sin(v.heading - p.heading), Math.cos(v.heading - p.heading)) * alpha;
+    const wheels = this.carModel.userData.wheels as THREE.Group[];
+    const frontPivots = this.carModel.userData.frontPivots as THREE.Group[];
+    const rearAxles = wheels.map(wheel => wheel.parent)
+      .filter((group): group is THREE.Group => group instanceof THREE.Group && !frontPivots.includes(group));
+    const fallbackHalfLength = typeof this.carModel.userData.length === 'number' ? this.carModel.userData.length : 2.1;
+    const modelScale = this.carModel.scale.z;
+    const frontOffset = (frontPivots.length
+      ? frontPivots.reduce((sum, pivot) => sum + pivot.position.z, 0) / frontPivots.length
+      : fallbackHalfLength) * modelScale;
+    const rearOffset = (rearAxles.length
+      ? rearAxles.reduce((sum, axle) => sum + axle.position.z, 0) / rearAxles.length
+      : -fallbackHalfLength) * modelScale;
+    const contact = mountainTrack.contactPose(x, z, heading, frontOffset, rearOffset, v.trackIndex);
+    this.carModel.position.set(x, contact.y + .08, z);
+    this.carModel.rotation.set(contact.pitch, heading, -v.steering * Math.min(Math.abs(v.speed) / 400, .035), 'YXZ');
+    for (const wheel of wheels) wheel.rotation.x += v.speed * dt / .36;
     for (const pivot of this.carModel.userData.frontPivots as THREE.Group[]) pivot.rotation.y = v.steering * .42;
     const lights = (this.carModel.userData.brakeLights || [this.carModel.userData.taillights]) as THREE.MeshBasicMaterial[];
     for (const light of lights) light.color.set(this.input.brake || this.input.handbrake ? '#ff4e30' : '#a94231');

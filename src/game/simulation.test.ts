@@ -15,6 +15,35 @@ describe('arcade driving', () => {
     for (const p of [track.points[0], track.points.at(-1)!]) expect(track.endpoint(p.x, p.z)?.distance).toBe(0);
   });
 
+  it('keeps vehicle height continuous between sampled road points', () => {
+    let steepest = 2;
+    for (let i = 2; i < track.points.length - 3; i++) {
+      if (Math.abs(track.points[i + 1].y - track.points[i].y) > Math.abs(track.points[steepest + 1].y - track.points[steepest].y)) steepest = i;
+    }
+    const a = track.points[steepest], b = track.points[steepest + 1], t = .37;
+    const state = createVehicle(track);
+    Object.assign(state, { x: a.x + (b.x - a.x) * t, y: a.y, z: a.z + (b.z - a.z) * t, trackIndex: steepest });
+    stepVehicle(state, EMPTY_INPUT, CARS[0], track, createScore(), 1 / 60);
+    expect(state.y).toBeCloseTo(a.y + (b.y - a.y) * t, 5);
+  });
+
+  it('fits both axle contact heights to a steep downhill grade', () => {
+    let steepest = 2;
+    for (let i = 2; i < track.points.length - 3; i++) {
+      if (track.points[i].y - track.points[i + 1].y > track.points[steepest].y - track.points[steepest + 1].y) steepest = i;
+    }
+    const point = track.points[steepest], heading = Math.atan2(-point.nz, point.nx);
+    for (const frontSign of [1, -1]) {
+      const frontOffset = 1.2 * frontSign, rearOffset = -frontOffset;
+      const pose = track.contactPose(point.x, point.z, heading, frontOffset, rearOffset, steepest);
+      const fx = Math.sin(heading), fz = Math.cos(heading), scale = Math.cos(pose.pitch);
+      const front = track.closest(point.x + fx * frontOffset * scale, point.z + fz * frontOffset * scale, steepest).point;
+      const rear = track.closest(point.x + fx * rearOffset * scale, point.z + fz * rearOffset * scale, steepest).point;
+      expect(pose.y - Math.sin(pose.pitch) * frontOffset).toBeCloseTo(front.y, 2);
+      expect(pose.y - Math.sin(pose.pitch) * rearOffset).toBeCloseTo(rear.y, 2);
+    }
+  });
+
   it('keeps the same trajectory with 30, 60, and 144 Hz render schedules', () => {
     function run(hz: number) {
       const state = createVehicle(track), score = createScore(); let accumulator = 0;

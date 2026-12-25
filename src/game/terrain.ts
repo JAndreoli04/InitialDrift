@@ -29,7 +29,7 @@ export function createTerrain(track: MountainTrack, low: boolean) {
     if (excess > 0) for (const i of triangle) vertices.setY(i, vertices.getY(i) - excess - .12);
   };
   for (const p of track.points) {
-    for (const offset of [-ROAD_WIDTH / 2 - 1.4, -4, 0, 4, ROAD_WIDTH / 2 + 1.4]) carve(p.x + p.nx * offset, p.z + p.nz * offset, p.y);
+    for (const offset of [-6, -ROAD_WIDTH / 2 - 1.4, -4, 0, 4, ROAD_WIDTH / 2 + 1.4, 6]) carve(p.x + p.nx * offset, p.z + p.nz * offset, p.y);
   }
   for (const p of [track.points[0], track.points.at(-1)!]) {
     for (let r = 0; r <= TURNAROUND_RADIUS + 2; r += 3) for (let i = 0; i < 32; i++) {

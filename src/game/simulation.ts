@@ -90,7 +90,7 @@ export function stepVehicle(state: VehicleState, input: DriveInput, car: CarConf
   state.x += state.vx * dt; state.z += state.vz * dt;
   const nearest = track.closest(state.x, state.z, state.trackIndex);
   state.trackIndex = nearest.index;
-  state.y += (nearest.point.y - state.y) * Math.min(1, 14 * dt);
+  state.y = nearest.point.y;
   let hit = false;
   const endpoint = track.endpoint(state.x, state.z);
   const onRoad = nearest.index > 1 && nearest.index < track.points.length - 2 && Math.abs(nearest.offset) <= ROAD_WIDTH / 2 + .6;

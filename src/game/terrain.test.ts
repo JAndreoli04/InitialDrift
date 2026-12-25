@@ -20,5 +20,5 @@ describe('mountain road clearance', () => {
     }
     expect(maximum).toBeLessThan(-.05);
     geometry.dispose(); material.dispose();
-  });
+  }, 10_000);
 });

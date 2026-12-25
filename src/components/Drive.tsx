@@ -45,7 +45,7 @@ export function Drive({ car, settings, paused, setPaused, onSettings, onExit, on
       {hud.message && <div className={`score-message ${hud.message.includes('BANKED') ? 'banked' : ''}`}>{hud.message}</div>}
       <aside className="hud-map">
         <div className="map-heading"><MapPin size={13} /><span>AKINA PASS</span><b>N ↑</b></div>
-        <svg viewBox="-310 -1060 590 1190" aria-label="Mountain road minimap"><path d={route} fill="none" stroke="rgba(240,242,220,.22)" strokeWidth="33" strokeLinecap="round" /><path d={route} fill="none" stroke="#e9ecd6" strokeWidth="10" strokeLinecap="round" /><circle cx={mountainTrack.points[0].x} cy={mountainTrack.points[0].z} r="18" fill="#d9f478" /><path d="M0,23 L-16,-15 L0,-8 L16,-15 Z" fill="#d9f478" stroke="#293629" strokeWidth="3" transform={`translate(${hud.x},${hud.z}) rotate(${-hud.heading * 180 / Math.PI})`} /></svg>
+        <svg viewBox="-520 -1120 1050 1160" aria-label="Mountain road minimap"><path d={route} fill="none" stroke="rgba(240,242,220,.22)" strokeWidth="18" strokeLinecap="round" /><path d={route} fill="none" stroke="#e9ecd6" strokeWidth="7" strokeLinecap="round" /><circle cx={mountainTrack.points[0].x} cy={mountainTrack.points[0].z} r="9" fill="#d9f478" /><path d="M0,12 L-7,-7 L0,-3 L7,-7 Z" fill="#d9f478" stroke="#293629" strokeWidth="2" transform={`translate(${hud.x},${hud.z}) rotate(${-hud.heading * 180 / Math.PI})`} /></svg>
         <div className="map-bottom"><span>{(mountainTrack.length / 1000).toFixed(1)} KM</span><span>OPEN ROAD</span></div>
       </aside>
       <div className="drive-hints"><span><kbd>W A S D</kbd> DRIVE</span><span><kbd>Q / E</kbd> SHIFT</span><span><kbd>SPACE</kbd> HANDBRAKE</span><span><kbd>R</kbd> RECOVER</span></div>
