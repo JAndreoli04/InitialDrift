@@ -1,0 +1,200 @@
+import * as THREE from 'three';
+import type { CarConfig } from './cars';
+import type { Settings } from '../store';
+import { DrivingAudio } from './audio';
+import { createCarModel, disposeObject } from './models';
+import { mountainTrack } from './track';
+import { bankCombo, createScore, createVehicle, EMPTY_INPUT, recoverVehicle, shiftGear, stepVehicle, type DriveInput } from './simulation';
+import { createWorld } from './world';
+
+export interface HudSnapshot {
+  speed: number; gear: number; rpm: number; score: number; combo: number; multiplier: number;
+  bestCombo: number; drifting: boolean; slip: number; message: string;
+  progress: number; x: number; z: number; heading: number; reverse: boolean;
+}
+
+export class GameRuntime {
+  private scene = new THREE.Scene();
+  private renderer: THREE.WebGLRenderer;
+  private camera = new THREE.PerspectiveCamera(62, 1, .15, 1800);
+  private vehicle = createVehicle(mountainTrack);
+  private previousPose = { x: this.vehicle.x, y: this.vehicle.y, z: this.vehicle.z, heading: this.vehicle.heading };
+  private score = createScore();
+  private carModel: THREE.Group;
+  private audio = new DrivingAudio();
+  private input: DriveInput = { ...EMPTY_INPUT };
+  private paused = false;
+  private destroyed = false;
+  private frame = 0;
+  private previous = 0;
+  private accumulator = 0;
+  private hudClock = 0;
+  private resizeObserver: ResizeObserver;
+  private cameraTarget = new THREE.Vector3();
+  private cameraPosition = new THREE.Vector3();
+  private sun: THREE.DirectionalLight;
+  private smoke: THREE.Points;
+  private smokePositions = new Float32Array(100 * 3);
+  private smokeAges = new Float32Array(100).fill(10);
+  private smokeSizes = new Float32Array(100);
+  private smokeCursor = 0;
+  private smokeClock = 0;
+  private banked = -1;
+
+  constructor(private container: HTMLDivElement, private car: CarConfig, private settings: Settings, private onHud: (hud: HudSnapshot) => void, private onPause: () => void, private onRecord: (session: number, combo: number) => void) {
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, settings.quality === 'low' ? 1 : 1.75));
+    this.renderer.shadowMap.enabled = settings.quality === 'high'; this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.container.appendChild(this.renderer.domElement);
+    this.renderer.domElement.setAttribute('aria-label', '3D driving view of Mt. Akina');
+    this.scene.background = new THREE.Color('#c8d1b7'); this.scene.fog = new THREE.Fog('#a9bba7', 110, settings.quality === 'low' ? 320 : 520);
+    this.scene.add(new THREE.HemisphereLight('#f8eed0', '#5d766b', 2.2));
+    this.sun = new THREE.DirectionalLight('#ffe2a6', 2.8);
+    this.sun.castShadow = true; this.sun.shadow.mapSize.set(1024, 1024);
+    this.sun.shadow.camera.left = -28; this.sun.shadow.camera.right = 28; this.sun.shadow.camera.top = 28; this.sun.shadow.camera.bottom = -28;
+    this.sun.shadow.camera.near = 1; this.sun.shadow.camera.far = 240; this.sun.shadow.normalBias = .04; this.sun.shadow.bias = -.0002;
+    this.scene.add(this.sun, this.sun.target);
+    this.scene.add(createWorld(mountainTrack, settings.quality === 'low'));
+    this.carModel = createCarModel(car.id); this.scene.add(this.carModel);
+    const smokeGeometry = new THREE.BufferGeometry();
+    smokeGeometry.setAttribute('position', new THREE.BufferAttribute(this.smokePositions, 3));
+    smokeGeometry.setAttribute('age', new THREE.BufferAttribute(this.smokeAges, 1));
+    smokeGeometry.setAttribute('size', new THREE.BufferAttribute(this.smokeSizes, 1));
+    const smokeMaterial = new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false,
+      vertexShader: 'attribute float age; attribute float size; varying float vAlpha; void main(){vec4 p=modelViewMatrix*vec4(position,1.0);gl_Position=projectionMatrix*p;gl_PointSize=min(120.0,size*320.0/max(1.0,-p.z));vAlpha=max(0.0,1.0-age/1.8)*0.38;}',
+      fragmentShader: 'varying float vAlpha; void main(){float d=length(gl_PointCoord-vec2(0.5));gl_FragColor=vec4(0.92,0.93,0.83,smoothstep(0.5,0.05,d)*vAlpha);}',
+    });
+    this.smoke = new THREE.Points(smokeGeometry, smokeMaterial); this.smoke.frustumCulled = false; this.scene.add(this.smoke);
+    this.audio.start(); this.audio.setVolume(settings.volume);
+    this.syncModel(0, 1); this.updateCamera(1, true);
+    this.resizeObserver = new ResizeObserver(this.resize); this.resizeObserver.observe(container); this.resize();
+    window.addEventListener('keydown', this.keydown); window.addEventListener('keyup', this.keyup);
+    window.addEventListener('blur', this.focusLost); document.addEventListener('visibilitychange', this.visibilityChanged);
+    this.frame = requestAnimationFrame(this.animate);
+  }
+
+  private resize = () => {
+    const width = this.container.clientWidth, height = this.container.clientHeight;
+    this.renderer.setSize(width, height); this.camera.aspect = width / Math.max(1, height); this.camera.updateProjectionMatrix();
+  };
+
+  private keydown = (event: KeyboardEvent) => {
+    if ((!this.paused || event.code === 'Escape') && ['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Escape'].includes(event.code)) event.preventDefault();
+    if (event.code === 'Escape' && !event.repeat) { this.onPause(); return; }
+    if (this.paused) return;
+    this.setKey(event.code, true);
+    if (!event.repeat) {
+      if (event.code === 'KeyQ') shiftGear(this.vehicle, -1);
+      if (event.code === 'KeyE') shiftGear(this.vehicle, 1);
+      if (event.code === 'KeyR') this.recover();
+    }
+  };
+  private keyup = (event: KeyboardEvent) => this.setKey(event.code, false);
+  private setKey(code: string, value: boolean) {
+    if (code === 'KeyW' || code === 'ArrowUp') this.input.throttle = value;
+    if (code === 'KeyS' || code === 'ArrowDown') this.input.brake = value;
+    if (code === 'KeyA' || code === 'ArrowLeft') this.input.left = value;
+    if (code === 'KeyD' || code === 'ArrowRight') this.input.right = value;
+    if (code === 'Space') this.input.handbrake = value;
+  }
+  private focusLost = () => { this.input = { ...EMPTY_INPUT }; if (!this.paused) { this.setPaused(true); this.onPause(); } };
+  private visibilityChanged = () => { if (document.hidden) this.focusLost(); };
+
+  setPaused(value: boolean) { this.paused = value; this.input = { ...EMPTY_INPUT }; this.accumulator = 0; }
+  setSettings(settings: Settings) {
+    this.settings = settings; this.audio.setVolume(settings.volume);
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, settings.quality === 'low' ? 1 : 1.75));
+    this.renderer.shadowMap.enabled = settings.quality === 'high'; this.resize();
+    (this.scene.fog as THREE.Fog).far = settings.quality === 'low' ? 320 : 520;
+  }
+  recover() {
+    recoverVehicle(this.vehicle, this.score, mountainTrack);
+    this.rememberPose(); this.syncModel(0, 1); this.updateCamera(1, true);
+  }
+
+  private rememberPose() {
+    const { x, y, z, heading } = this.vehicle;
+    Object.assign(this.previousPose, { x, y, z, heading });
+  }
+
+  private syncModel(dt: number, alpha: number) {
+    const v = this.vehicle;
+    const p = this.previousPose;
+    this.carModel.position.set(THREE.MathUtils.lerp(p.x, v.x, alpha), THREE.MathUtils.lerp(p.y, v.y, alpha) + .08, THREE.MathUtils.lerp(p.z, v.z, alpha));
+    this.carModel.rotation.y = p.heading + Math.atan2(Math.sin(v.heading - p.heading), Math.cos(v.heading - p.heading)) * alpha;
+    this.carModel.rotation.z = -v.steering * Math.min(Math.abs(v.speed) / 400, .035);
+    for (const wheel of this.carModel.userData.wheels as THREE.Group[]) wheel.rotation.x += v.speed * dt / .36;
+    for (const pivot of this.carModel.userData.frontPivots as THREE.Group[]) pivot.rotation.y = v.steering * .42;
+    (this.carModel.userData.taillights as THREE.MeshBasicMaterial).color.set(this.input.brake || this.input.handbrake ? '#ff4e30' : '#a94231');
+  }
+
+  private updateCamera(dt: number, instant = false) {
+    const v = this.vehicle;
+    const fx = Math.sin(this.carModel.rotation.y), fz = Math.cos(this.carModel.rotation.y);
+    const distance = 8.8 + Math.min(Math.abs(v.speed) * .035, 1.8);
+    const position = this.carModel.position;
+    const desired = new THREE.Vector3(position.x - fx * distance, position.y + 4.42, position.z - fz * distance);
+    const target = new THREE.Vector3(position.x + fx * 5, position.y + 1.07, position.z + fz * 5);
+    const blend = instant ? 1 : 1 - Math.exp(-6 * dt);
+    this.cameraPosition.lerp(desired, blend); this.cameraTarget.lerp(target, blend);
+    this.camera.position.copy(this.cameraPosition);
+    if (this.settings.shake && Math.abs(v.speed) > 14 && !this.paused) this.camera.position.y += Math.sin(performance.now() * .035) * Math.min(.025, Math.abs(v.speed) * .0005);
+    this.camera.lookAt(this.cameraTarget); this.camera.fov += ((62 + Math.min(Math.abs(v.speed) * .18, 9)) - this.camera.fov) * blend; this.camera.updateProjectionMatrix();
+    this.sun.position.set(v.x + 65, v.y + 100, v.z + 35); this.sun.target.position.set(v.x, v.y, v.z);
+  }
+
+  private updateSmoke(dt: number) {
+    const v = this.vehicle;
+    this.smokeClock += dt;
+    if ((this.score.drifting || this.input.handbrake && Math.abs(v.speed) > 5) && this.smokeClock > .035) {
+      this.smokeClock = 0;
+      for (const side of [-1, 1]) {
+        const i = this.smokeCursor++ % 100;
+        this.smokeAges[i] = 0; this.smokeSizes[i] = .65;
+        this.smokePositions[i * 3] = v.x - Math.sin(v.heading) * 1.4 + Math.cos(v.heading) * .85 * side;
+        this.smokePositions[i * 3 + 1] = v.y + .4;
+        this.smokePositions[i * 3 + 2] = v.z - Math.cos(v.heading) * 1.4 - Math.sin(v.heading) * .85 * side;
+      }
+    }
+    for (let i = 0; i < 100; i++) {
+      this.smokeAges[i] += dt;
+      if (this.smokeAges[i] < 2) { this.smokeSizes[i] += dt * 2; this.smokePositions[i * 3 + 1] += dt * .7; }
+    }
+    this.smoke.geometry.attributes.position.needsUpdate = true; this.smoke.geometry.attributes.age.needsUpdate = true; this.smoke.geometry.attributes.size.needsUpdate = true;
+  }
+
+  getSnapshot(): HudSnapshot {
+    const v = this.vehicle, s = this.score, p = mountainTrack.points[v.trackIndex];
+    return { speed: Math.round(Math.abs(v.speed) * 3.6), gear: v.gear, rpm: v.rpm, score: Math.floor(s.total), combo: Math.floor(s.combo * s.multiplier), multiplier: s.multiplier, bestCombo: s.bestCombo, drifting: s.drifting, slip: Math.round(Math.abs(v.slip)), message: s.messageTime > 0 ? s.message : '', progress: p.distance / mountainTrack.length, x: v.x, z: v.z, heading: v.heading, reverse: v.speed < -.5 };
+  }
+
+  endSession() { bankCombo(this.score); this.onRecord(this.score.total, this.score.bestCombo); }
+
+  private animate = (timestamp: number) => {
+    if (this.destroyed) return;
+    this.frame = requestAnimationFrame(this.animate);
+    const dt = this.previous ? Math.min((timestamp - this.previous) / 1000, .08) : 1 / 60; this.previous = timestamp;
+    if (!this.paused) {
+      this.accumulator += dt;
+      while (this.accumulator >= 1 / 60) {
+        this.rememberPose();
+        stepVehicle(this.vehicle, this.input, this.car, mountainTrack, this.score, 1 / 60, this.settings.sensitivity);
+        this.accumulator -= 1 / 60;
+      }
+      this.syncModel(dt, this.accumulator / (1 / 60)); this.updateSmoke(dt); this.updateCamera(dt);
+    }
+    this.audio.update(this.vehicle, this.score.drifting || this.input.handbrake && Math.abs(this.vehicle.speed) > 5, this.paused);
+    this.hudClock += dt;
+    if (this.hudClock > .075) { this.hudClock = 0; this.onHud(this.getSnapshot()); }
+    if (this.banked !== this.score.total) { this.banked = this.score.total; this.onRecord(this.score.total, this.score.bestCombo); }
+    this.renderer.render(this.scene, this.camera);
+  };
+
+  dispose() {
+    this.destroyed = true; cancelAnimationFrame(this.frame); this.resizeObserver.disconnect(); this.audio.dispose();
+    window.removeEventListener('keydown', this.keydown); window.removeEventListener('keyup', this.keyup); window.removeEventListener('blur', this.focusLost); document.removeEventListener('visibilitychange', this.visibilityChanged);
+    disposeObject(this.scene); this.renderer.dispose(); this.renderer.forceContextLoss(); this.renderer.domElement.remove();
+  }
+}

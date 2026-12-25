@@ -1,0 +1,123 @@
+import * as THREE from 'three';
+import { MountainTrack, ROAD_WIDTH, TURNAROUND_RADIUS } from './track';
+import { createTerrain } from './terrain';
+
+const toon = (color: string) => new THREE.MeshToonMaterial({ color });
+
+function ribbon(track: MountainTrack, from: number, to: number, lift: number, material: THREE.Material) {
+  const positions: number[] = [], indices: number[] = [];
+  track.points.forEach((p, i) => {
+    for (const offset of [from, to]) positions.push(p.x + p.nx * offset, p.y + lift, p.z + p.nz * offset);
+    if (i < track.points.length - 1) { const a = i * 2; indices.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); }
+  });
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3)); geometry.setIndex(indices); geometry.computeVertexNormals();
+  const mesh = new THREE.Mesh(geometry, material); mesh.receiveShadow = true;
+  return mesh;
+}
+
+function signTexture(title: string, subtitle: string) {
+  const canvas = document.createElement('canvas'); canvas.width = 512; canvas.height = 224;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#283e37'; ctx.fillRect(0, 0, 512, 224);
+  ctx.strokeStyle = '#e9ebd5'; ctx.lineWidth = 7; ctx.strokeRect(10, 10, 492, 204);
+  ctx.fillStyle = '#e9ebd5'; ctx.textAlign = 'center'; ctx.font = 'bold 66px sans-serif'; ctx.fillText(title, 256, 101);
+  ctx.font = '27px sans-serif'; ctx.fillText(subtitle, 256, 164);
+  return new THREE.CanvasTexture(canvas);
+}
+
+export function createWorld(track: MountainTrack, low: boolean) {
+  const world = new THREE.Group();
+  const asphalt = toon('#414b49'), shoulder = toon('#9c9e80'), white = new THREE.MeshBasicMaterial({ color: '#dedfc8' });
+  world.add(ribbon(track, -ROAD_WIDTH / 2 - 1.5, ROAD_WIDTH / 2 + 1.5, -.035, shoulder));
+  world.add(ribbon(track, -ROAD_WIDTH / 2, ROAD_WIDTH / 2, .012, asphalt));
+  for (const offset of [-6.56, 6.56]) world.add(ribbon(track, offset - .07, offset + .07, .026, white));
+  for (const offset of [-.14, .14]) world.add(ribbon(track, offset - .055, offset + .055, .03, new THREE.MeshBasicMaterial({ color: '#dec477' })));
+
+  for (const i of [0, track.points.length - 1]) {
+    const p = track.points[i];
+    const pad = new THREE.Mesh(new THREE.CircleGeometry(TURNAROUND_RADIUS, 48), asphalt);
+    pad.rotation.x = -Math.PI / 2; pad.position.set(p.x, p.y + .04, p.z); pad.receiveShadow = true; world.add(pad);
+    const ring = new THREE.Mesh(new THREE.RingGeometry(TURNAROUND_RADIUS - .6, TURNAROUND_RADIUS - .4, 64), white);
+    ring.rotation.x = -Math.PI / 2; ring.position.set(p.x, p.y + .055, p.z); world.add(ring);
+    const board = new THREE.Mesh(new THREE.PlaneGeometry(8, 3.5), new THREE.MeshBasicMaterial({ map: signTexture(i === 0 ? '秋名山' : 'また来よう', i === 0 ? 'AKINA PASS  ·  ALT. 1,390 M' : 'THE LONG WAY HOME'), side: THREE.DoubleSide }));
+    board.position.set(p.x + 14, p.y + 4.6, p.z); board.rotation.y = Math.PI / 2; world.add(board);
+    for (const z of [-2.7, 2.7]) {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(.09, .09, 5, 6), toon('#9baca4'));
+      post.position.set(p.x + 14, p.y + 2.4, p.z + z); world.add(post);
+    }
+  }
+
+  // A continuous terrain surface follows the height of the nearest road section.
+  const terrain = createTerrain(track, low);
+  const ground = new THREE.Mesh(terrain, new THREE.MeshToonMaterial({ color: '#ffffff', vertexColors: true })); ground.receiveShadow = true; world.add(ground);
+
+  // Guardrails use instancing, keeping an entire mountain pass to a few draw calls.
+  const railData: { position: THREE.Vector3; next: THREE.Vector3 }[] = [];
+  const poles: THREE.Vector3[] = [];
+  track.points.forEach((p, i) => {
+    if (i === track.points.length - 1 || p.distance < 23 || p.distance > track.length - 23) return;
+    const q = track.points[i + 1];
+    for (const side of [-1, 1]) {
+      railData.push({ position: new THREE.Vector3(p.x + p.nx * 8.1 * side, p.y + .78, p.z + p.nz * 8.1 * side), next: new THREE.Vector3(q.x + q.nx * 8.1 * side, q.y + .78, q.z + q.nz * 8.1 * side) });
+      if (i % 4 === 0) poles.push(new THREE.Vector3(p.x + p.nx * 8.1 * side, p.y + .45, p.z + p.nz * 8.1 * side));
+    }
+  });
+  const rails = new THREE.InstancedMesh(new THREE.BoxGeometry(.13, .4, 1), toon('#b4bdb0'), railData.length);
+  const poleMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(.13, .95, .13), toon('#8b9c8e'), poles.length);
+  const dummy = new THREE.Object3D();
+  railData.forEach(({ position, next }, i) => {
+    dummy.position.copy(position).lerp(next, .5); dummy.lookAt(next); dummy.scale.set(1, 1, position.distanceTo(next) + .03); dummy.updateMatrix(); rails.setMatrixAt(i, dummy.matrix);
+  });
+  poles.forEach((position, i) => { dummy.position.copy(position); dummy.rotation.set(0, 0, 0); dummy.scale.set(1, 1, 1); dummy.updateMatrix(); poleMesh.setMatrixAt(i, dummy.matrix); });
+  world.add(rails, poleMesh);
+
+  let seed = 1986;
+  const random = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
+  const trees: { x: number; y: number; z: number; h: number; color: THREE.Color }[] = [];
+  for (let i = 0; i < track.points.length; i += low ? 6 : 3) {
+    const p = track.points[i];
+    for (const side of [-1, 1]) for (let n = 0; n < (low ? 2 : 3); n++) {
+      const offset = 15 + random() * 85;
+      const x = p.x + p.nx * offset * side + (random() - .5) * 15;
+      const z = p.z + p.nz * offset * side + (random() - .5) * 15;
+      const near = track.closest(x, z);
+      if (near.distance < 13 || track.endpoint(x, z)) continue;
+      const y = near.point.y - .55 + Math.min(1, Math.max(0, near.distance - 14) / 75) * (Math.sin(x * .018) * 15 + Math.cos(z * .026) * 12 - 9);
+      trees.push({ x, y, z, h: 5 + random() * 8, color: new THREE.Color().setHSL(.24 + random() * .07, .16 + random() * .13, .17 + random() * .1) });
+    }
+  }
+  const trunks = new THREE.InstancedMesh(new THREE.CylinderGeometry(.11, .2, 1, 5), toon('#5c6450'), trees.length);
+  const crowns = new THREE.InstancedMesh(new THREE.ConeGeometry(1, 1, 7), toon('#ffffff'), trees.length * 2);
+  trees.forEach((tree, i) => {
+    dummy.rotation.set(0, random() * 6.28, 0); dummy.position.set(tree.x, tree.y + tree.h * .25, tree.z); dummy.scale.set(1, tree.h * .55, 1); dummy.updateMatrix(); trunks.setMatrixAt(i, dummy.matrix);
+    for (let n = 0; n < 2; n++) {
+      dummy.position.set(tree.x, tree.y + tree.h * (.56 + n * .23), tree.z); dummy.scale.set(tree.h * (.34 - n * .08), tree.h * .7, tree.h * (.34 - n * .08)); dummy.updateMatrix();
+      crowns.setMatrixAt(i * 2 + n, dummy.matrix); crowns.setColorAt(i * 2 + n, tree.color);
+    }
+  });
+  world.add(trunks, crowns);
+
+  // Hand-painted-looking distant ridges make the valley feel much larger than the road.
+  for (let i = 0; i < 22; i++) {
+    const mountain = new THREE.Mesh(new THREE.ConeGeometry(220 + random() * 190, 190 + random() * 230, 5), toon(i % 2 ? '#82978a' : '#91a396'));
+    const angle = i / 22 * Math.PI * 2;
+    mountain.position.set(Math.cos(angle) * 980, 45, -440 + Math.sin(angle) * 1300); mountain.rotation.y = random() * 6.28; world.add(mountain);
+  }
+
+  // Reflective chevrons are placed on the outside of the tighter bends.
+  for (let i = 30; i < track.points.length - 30; i += 12) {
+    const before = track.points[i - 8], p = track.points[i], after = track.points[i + 8];
+    const bend = before.nx * after.nz - before.nz * after.nx;
+    if (Math.abs(bend) < .28) continue;
+    const side = Math.sign(bend);
+    const marker = new THREE.Group();
+    const board = new THREE.Mesh(new THREE.BoxGeometry(1.2, .85, .08), toon('#ead179')); board.position.y = 1.65; marker.add(board);
+    const shape = new THREE.Shape(); shape.moveTo(-.3, -.3); shape.lineTo(.12, 0); shape.lineTo(-.3, .3); shape.lineTo(-.04, .3); shape.lineTo(.38, 0); shape.lineTo(-.04, -.3); shape.closePath();
+    const arrow = new THREE.Mesh(new THREE.ShapeGeometry(shape), new THREE.MeshBasicMaterial({ color: '#394439', side: THREE.DoubleSide })); arrow.position.set(0, 1.65, .048); marker.add(arrow);
+    const post = new THREE.Mesh(new THREE.BoxGeometry(.08, 1.3, .08), toon('#a8b0a0')); post.position.y = .65; marker.add(post);
+    marker.position.set(p.x + p.nx * 9.2 * side, p.y, p.z + p.nz * 9.2 * side);
+    marker.lookAt(p.x, p.y, p.z); world.add(marker);
+  }
+  return world;
+}
