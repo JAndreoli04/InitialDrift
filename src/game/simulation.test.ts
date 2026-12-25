@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { CARS } from './cars';
-import { mountainTrack as track, ROAD_WIDTH } from './track';
+import { MountainTrack, mountainTrack as track, ROAD_WIDTH } from './track';
 import { bankCombo, createScore, createVehicle, EMPTY_INPUT, recoverVehicle, shiftGear, stepVehicle, type DriveInput } from './simulation';
 
 const throttle = { ...EMPTY_INPUT, throttle: true };
@@ -39,6 +39,77 @@ describe('arcade driving', () => {
     expect(state.speed).toBeGreaterThan(2);
     for (let i = 0; i < 12; i++) shiftGear(state, -1);
     expect(state.gear).toBe(1);
+  });
+
+  it('ramps steering toward its turn limit while the direction is held', () => {
+    const state = createVehicle(track), score = createScore();
+    const input = { ...EMPTY_INPUT, left: true };
+    for (let i = 0; i < 6; i++) stepVehicle(state, input, CARS[0], track, score, 1 / 60);
+    expect(state.steering).toBeGreaterThan(0);
+    expect(state.steering).toBeLessThan(.5);
+    for (let i = 0; i < 60; i++) stepVehicle(state, input, CARS[0], track, score, 1 / 60);
+    expect(state.steering).toBeGreaterThan(.95);
+  });
+
+  it('accelerates quickly and reaches the first-gear limit', () => {
+    const state = createVehicle(track);
+    for (let i = 0; i < 60; i++) stepVehicle(state, throttle, CARS[0], track, createScore(), 1 / 60);
+    expect(state.speed).toBeGreaterThan(10);
+    for (let i = 0; i < 180; i++) stepVehicle(state, throttle, CARS[0], track, createScore(), 1 / 60);
+    expect(state.speed).toBeGreaterThan(15);
+    expect(state.speed).toBeCloseTo(18, 2);
+  });
+
+  it('lets throttle and steering hold more rear slip in an FR car', () => {
+    const fr = createVehicle(track), awd = createVehicle(track), score = createScore();
+    const spawn = track.spawn(40);
+    for (const state of [fr, awd]) {
+      Object.assign(state, { x: spawn.x, y: spawn.y, z: spawn.z, heading: spawn.heading, trackIndex: spawn.index });
+      state.vx = Math.sin(state.heading) * 14;
+      state.vz = Math.cos(state.heading) * 14;
+      state.speed = 14;
+    }
+    const input = { ...EMPTY_INPUT, throttle: true, left: true };
+    for (let i = 0; i < 45; i++) {
+      stepVehicle(fr, input, CARS[0], track, score, 1 / 60);
+      stepVehicle(awd, input, { ...CARS[0], drive: 'AWD' }, track, createScore(), 1 / 60);
+    }
+    expect(Math.abs(fr.slip)).toBeGreaterThan(Math.abs(awd.slip) + 5);
+  });
+
+  it('sustains a powered FR drift while holding a turn', () => {
+    const openTrack = new MountainTrack(), point = openTrack.points[40];
+    openTrack.closest = () => ({ point, index: 40, offset: 0, distance: 0 });
+    openTrack.endpoint = () => null;
+    const state = createVehicle(openTrack), score = createScore(), spawn = openTrack.spawn(40);
+    Object.assign(state, { x: spawn.x, y: spawn.y, z: spawn.z, heading: spawn.heading, trackIndex: spawn.index });
+    state.vx = Math.sin(state.heading) * 14;
+    state.vz = Math.cos(state.heading) * 14;
+    state.speed = 14;
+    const input = { ...EMPTY_INPUT, throttle: true, left: true };
+    for (let i = 0; i < 120; i++) stepVehicle(state, input, CARS[0], openTrack, score, 1 / 60);
+    expect(score.driftTime).toBeGreaterThan(1);
+    expect(score.drifting).toBe(true);
+    expect(Math.abs(state.slip)).toBeGreaterThanOrEqual(12);
+    expect(Math.abs(state.slip)).toBeLessThanOrEqual(85);
+  });
+
+  it('makes the handbrake slow the car without adding steering assistance', () => {
+    const free = createVehicle(track), handbraked = createVehicle(track), score = createScore();
+    const spawn = track.spawn(40);
+    for (const state of [free, handbraked]) {
+      Object.assign(state, { x: spawn.x, y: spawn.y, z: spawn.z, heading: spawn.heading, trackIndex: spawn.index });
+      state.vx = Math.sin(state.heading) * 15;
+      state.vz = Math.cos(state.heading) * 15;
+      state.speed = 15;
+    }
+    const left = { ...EMPTY_INPUT, left: true };
+    for (let i = 0; i < 6; i++) {
+      stepVehicle(free, left, CARS[0], track, score, 1 / 60);
+      stepVehicle(handbraked, { ...left, handbrake: true }, CARS[0], track, createScore(), 1 / 60);
+    }
+    expect(Math.abs(handbraked.speed)).toBeLessThan(Math.abs(free.speed));
+    expect(Math.abs(handbraked.heading - spawn.heading)).toBeLessThan(Math.abs(free.heading - spawn.heading));
   });
 
   it('awards a moving slide and banks its combo after two seconds of clean driving', () => {

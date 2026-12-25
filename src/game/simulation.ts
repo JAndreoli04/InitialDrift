@@ -55,8 +55,9 @@ export function stepVehicle(state: VehicleState, input: DriveInput, car: CarConf
   score.messageTime = Math.max(0, score.messageTime - dt);
   const oldFX = Math.sin(state.heading), oldFZ = Math.cos(state.heading);
   let forward = state.vx * oldFX + state.vz * oldFZ;
+  const rearWheelDrive = car.drive === 'FR';
   const steerTarget = ((input.left ? 1 : 0) - (input.right ? 1 : 0)) * sensitivity;
-  state.steering += (steerTarget - state.steering) * (1 - Math.exp(-9 * dt));
+  state.steering += (steerTarget - state.steering) * (1 - Math.exp(-4 * dt));
   const limit = GEARS[state.gear];
   let force = 0;
   if (input.throttle) force += car.acceleration * Math.max(.25, 1 - Math.max(0, forward) / (limit * 1.32)) * (1 - (state.gear - 1) * .105);
@@ -71,12 +72,18 @@ export function stepVehicle(state: VehicleState, input: DriveInput, car: CarConf
   state.vx = oldFX * forward + oldFZ * oldLateral;
   state.vz = oldFZ * forward - oldFX * oldLateral;
   const pace = Math.abs(forward);
-  const yawRate = state.steering * car.agility * (.25 + Math.min(pace, 24) * .041) / (1 + Math.max(0, pace - 23) * .035) * (input.handbrake ? 1.5 : 1);
+  const powerSlide = rearWheelDrive && input.throttle
+    ? Math.min(1, pace / 12) * Math.abs(state.steering)
+    : 0;
+  const currentSlip = Math.atan2(oldLateral, Math.max(.1, Math.abs(forward))) * 180 / Math.PI;
+  const driftYawScale = 1 - powerSlide * Math.min(.5, Math.max(0, (Math.abs(currentSlip) - 25) / 60) * .5);
+  const yawRate = state.steering * car.agility * (.32 + Math.min(pace, 27) * .05) / (1 + Math.max(0, pace - 27) * .025) * (1 + powerSlide * .6) * driftYawScale;
   state.heading += yawRate * Math.sign(forward) * Math.min(1, pace / 3) * dt;
   const fx = Math.sin(state.heading), fz = Math.cos(state.heading);
   const newForward = state.vx * fx + state.vz * fz;
   let lateral = state.vx * fz - state.vz * fx;
-  const grip = input.handbrake ? .85 : car.grip + (pace < 9 ? 5 : 0);
+  lateral -= state.steering * powerSlide * 5.5 * dt;
+  const grip = Math.max(.18, car.grip * (1 - Math.abs(state.steering) * .78 - powerSlide * .28) + (pace < 9 ? 1.2 : 0));
   lateral *= Math.exp(-grip * dt);
   state.vx = fx * newForward + fz * lateral;
   state.vz = fz * newForward - fx * lateral;
@@ -115,7 +122,7 @@ export function stepVehicle(state: VehicleState, input: DriveInput, car: CarConf
   state.slip = Math.atan2(lateral, Math.max(.1, Math.abs(newForward))) * 180 / Math.PI;
   state.rpm = Math.min(8200, 1000 + Math.abs(state.speed) / limit * 7000 + (input.throttle ? 180 : 0));
   const angle = Math.abs(state.slip);
-  score.drifting = !hit && state.collisionCooldown === 0 && state.speed * 3.6 > 25 && angle >= 12 && angle <= 70;
+  score.drifting = !hit && state.collisionCooldown === 0 && state.speed * 3.6 > 25 && angle >= 12 && angle <= 85;
   if (score.drifting) {
     score.cleanTime = 0; score.driftTime += dt;
     score.multiplier = Math.min(5, 1 + Math.floor(score.driftTime / 2));
