@@ -44,6 +44,56 @@ describe('arcade driving', () => {
     }
   });
 
+  it('creates clear underpasses where separate track sections overlap', () => {
+    expect(track.tunnels).toHaveLength(2);
+    for (const tunnel of track.tunnels) {
+      const lower = track.points[tunnel.lowerIndex], upper = track.points[tunnel.upperIndex];
+      expect(upper.y - lower.y).toBeGreaterThanOrEqual(12.4);
+      expect(tunnel.startIndex).toBeLessThan(tunnel.lowerIndex);
+      expect(tunnel.endIndex).toBeGreaterThan(tunnel.lowerIndex);
+    }
+  });
+
+  it('keeps tunnel shells and portal frames clear of the upper road', () => {
+    const halfWidth = ROAD_WIDTH / 2 + 1.2;
+    const profile: [number, number][] = [
+      [-halfWidth, 0], [-halfWidth, 4.2], [-halfWidth * .76, 5], [-halfWidth * .42, 5.8],
+      [0, 6.1], [halfWidth * .42, 5.8], [halfWidth * .76, 5], [halfWidth, 4.2], [halfWidth, 0],
+    ];
+    for (const tunnel of track.tunnels) {
+      let minimumClearance = Infinity;
+      const check = (x: number, z: number, y: number, tunnelRoadY: number) => {
+        for (let i = tunnel.upperIndex - 30; i < tunnel.upperIndex + 30; i++) {
+          const a = track.points[i], b = track.points[i + 1];
+          const dx = b.x - a.x, dz = b.z - a.z;
+          const lengthSquared = dx * dx + dz * dz;
+          const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / lengthSquared));
+          const px = a.x + dx * t, pz = a.z + dz * t;
+          const roadY = a.y + (b.y - a.y) * t + .085;
+          if (Math.hypot(x - px, z - pz) <= ROAD_WIDTH / 2 && roadY > tunnelRoadY + 1) {
+            minimumClearance = Math.min(minimumClearance, roadY - y);
+          }
+        }
+      };
+      for (let i = tunnel.startIndex; i <= tunnel.endIndex; i++) {
+        const p = track.points[i];
+        for (const [lateral, height] of profile) {
+          check(p.x + p.nx * lateral, p.z + p.nz * lateral, p.y + height, p.y);
+        }
+      }
+      for (const index of [tunnel.startIndex, tunnel.endIndex]) {
+        const p = track.points[index];
+        for (const [lateral, height] of profile) {
+          check(p.x + p.nx * lateral, p.z + p.nz * lateral, p.y + height, p.y);
+          const outerLateral = lateral + Math.sign(lateral) * .45;
+          check(p.x + p.nx * outerLateral, p.z + p.nz * outerLateral, p.y + (height === 0 ? 0 : height + .8), p.y);
+        }
+      }
+      expect(Number.isFinite(minimumClearance)).toBe(true);
+      expect(minimumClearance).toBeGreaterThan(1.5);
+    }
+  });
+
   it('keeps the same trajectory with 30, 60, and 144 Hz render schedules', () => {
     function run(hz: number) {
       const state = createVehicle(track), score = createScore(); let accumulator = 0;

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { MountainTrack, ROAD_WIDTH, TURNAROUND_RADIUS } from './track';
+import { MountainTrack, ROAD_WIDTH, TURNAROUND_RADIUS, type TrackTunnel } from './track';
 import { createTerrain } from './terrain';
 
 const toon = (color: string) => new THREE.MeshToonMaterial({ color });
@@ -109,6 +109,205 @@ function drainageGutters(track: MountainTrack, side: -1 | 1) {
   return new THREE.Group().add(channel, groove);
 }
 
+function tunnel(track: MountainTrack, section: TrackTunnel) {
+  const halfWidth = ROAD_WIDTH / 2 + 1.2;
+  const profile: [number, number][] = [
+    [-halfWidth, 0], [-halfWidth, 4.2], [-halfWidth * .76, 5.0],
+    [-halfWidth * .42, 5.8], [0, 6.1], [halfWidth * .42, 5.8],
+    [halfWidth * .76, 5.0], [halfWidth, 4.2], [halfWidth, 0],
+  ];
+  const point = (p: MountainTrack['points'][number], lateral: number, height: number) =>
+    [p.x + p.nx * lateral, p.y + height, p.z + p.nz * lateral];
+  const positions: number[] = [], indices: number[] = [];
+  const profileSize = profile.length;
+  for (let i = section.startIndex; i <= section.endIndex; i++) {
+    const p = track.points[i];
+    for (const [lateral, height] of profile) positions.push(...point(p, lateral, height));
+    if (i < section.endIndex) for (let j = 0; j < profileSize - 1; j++) {
+      const a = (i - section.startIndex) * profileSize + j;
+      indices.push(a, a + profileSize, a + 1, a + 1, a + profileSize, a + profileSize + 1);
+    }
+  }
+  const shellGeometry = new THREE.BufferGeometry();
+  shellGeometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  shellGeometry.setIndex(indices); shellGeometry.computeVertexNormals();
+  const shell = new THREE.Mesh(shellGeometry, new THREE.MeshStandardMaterial({ color: '#4b504b', roughness: 1, side: THREE.DoubleSide }));
+  shell.receiveShadow = true;
+
+  const portalPositions: number[] = [], portalIndices: number[] = [];
+  for (const index of [section.startIndex, section.endIndex]) {
+    const base = portalPositions.length / 3;
+    const p = track.points[index];
+    for (const [lateral, height] of profile) {
+      portalPositions.push(...point(p, lateral, height));
+      const outerLateral = lateral + Math.sign(lateral) * .45;
+      portalPositions.push(...point(p, outerLateral, height === 0 ? 0 : height + .8));
+    }
+    for (let j = 0; j < profileSize - 1; j++) {
+      const a = base + j * 2;
+      portalIndices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+    }
+  }
+  const portalGeometry = new THREE.BufferGeometry();
+  portalGeometry.setAttribute('position', new THREE.Float32BufferAttribute(portalPositions, 3));
+  portalGeometry.setIndex(portalIndices); portalGeometry.computeVertexNormals();
+  const portalMaterial = toon('#777a70');
+  portalMaterial.side = THREE.DoubleSide;
+  const portals = new THREE.Mesh(portalGeometry, portalMaterial);
+  portals.castShadow = true; portals.receiveShadow = true;
+  return new THREE.Group().add(shell, portals);
+}
+
+export function mountainSupport(track: MountainTrack, section: TrackTunnel) {
+  const halfWidth = ROAD_WIDTH / 2 + 1.2;
+  const openingHalfWidth = halfWidth + .65;
+  const arch: [number, number][] = [
+    [-openingHalfWidth, -1], [-openingHalfWidth, 4.75],
+    [-openingHalfWidth * .76, 5.55], [-openingHalfWidth * .42, 6.25],
+    [0, 6.55], [openingHalfWidth * .42, 6.25],
+    [openingHalfWidth * .76, 5.55], [openingHalfWidth, 4.75],
+    [openingHalfWidth, -1],
+  ];
+  const outlineAt = (index: number) => {
+    const p = track.points[index], upper = track.points[section.upperIndex];
+    const lateral = (upper.x - p.x) * p.nx + (upper.z - p.z) * p.nz;
+    const height = upper.y - p.y - .35;
+    const extent = Math.max(46, Math.abs(lateral) + 28);
+    const outline: [number, number][] = [
+      [-extent, -10], [-extent, 0], [lateral - 24, height * .88],
+      [lateral - 12, height], [lateral + 12, height],
+      [lateral + 24, height * .88], [extent, 0], [extent, -10],
+    ];
+    return outline.flatMap((point, i) => {
+      const next = outline[(i + 1) % outline.length];
+      return Array.from({ length: 8 }, (_, step) => {
+        const t = step / 8;
+        return [point[0] + (next[0] - point[0]) * t, point[1] + (next[1] - point[1]) * t] as [number, number];
+      });
+    });
+  };
+  const crossSections = Array.from(
+    { length: section.endIndex - section.startIndex + 1 },
+    (_, offset) => section.startIndex + offset,
+  ).map(index => ({ index, outline: outlineAt(index) }));
+  const position = (index: number, [lateral, height]: [number, number]) => {
+    const p = track.points[index];
+    return [p.x + p.nx * lateral, p.y + height, p.z + p.nz * lateral];
+  };
+  const surface = (contours: [number, number][][], closed: boolean) => {
+    const positions: number[] = [], indices: number[] = [];
+    const count = contours[0].length;
+    crossSections.forEach(({ index }, sectionIndex) => {
+      for (const point of contours[sectionIndex]) positions.push(...position(index, point));
+    });
+    for (let i = 0; i < crossSections.length - 1; i++) {
+      const edgeCount = closed ? count : count - 1;
+      for (let j = 0; j < edgeCount; j++) {
+        const next = (j + 1) % count, a = i * count + j, b = i * count + next;
+        indices.push(a, a + count, b, b, a + count, i * count + next + count);
+      }
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geometry.setIndex(indices); geometry.computeVertexNormals();
+    return geometry;
+  };
+  const cap = (index: number, outline: [number, number][]) => {
+    const shape = new THREE.Shape();
+    shape.moveTo(...outline[0]);
+    for (const point of outline.slice(1)) shape.lineTo(...point);
+    shape.closePath();
+    const hole = new THREE.Path();
+    hole.moveTo(...arch.at(-1)!);
+    for (const point of arch.slice(0, -1).reverse()) hole.lineTo(...point);
+    hole.closePath(); shape.holes.push(hole);
+    const geometry = new THREE.ShapeGeometry(shape);
+    const vertices = geometry.attributes.position;
+    for (let i = 0; i < vertices.count; i++) {
+      const [x, y, z] = position(index, [vertices.getX(i), vertices.getY(i)]);
+      vertices.setXYZ(i, x, y, z);
+    }
+    geometry.computeVertexNormals();
+    return geometry;
+  };
+  const clearAboveRoad = (geometry: THREE.BufferGeometry, clipFaces = true) => {
+    const vertices = geometry.attributes.position;
+    const upperSegments = Array.from({ length: 60 }, (_, offset) => section.upperIndex - 30 + offset);
+    const lowerPoints = track.points.slice(section.startIndex, section.endIndex + 1);
+    const requiredDrop = (x: number, z: number, y: number, width: number) => {
+      let nearestLowerDistance = Infinity, lowerHeight = 0;
+      for (const p of lowerPoints) {
+        const distance = Math.hypot(x - p.x, z - p.z);
+        if (distance < nearestLowerDistance) {
+          nearestLowerDistance = distance;
+          lowerHeight = p.y;
+        }
+      }
+      let targetHeight = Infinity;
+      for (const i of upperSegments) {
+        const a = track.points[i], b = track.points[i + 1];
+        const dx = b.x - a.x, dz = b.z - a.z, lengthSquared = dx * dx + dz * dz;
+        const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / lengthSquared));
+        const distance = Math.hypot(x - (a.x + dx * t), z - (a.z + dz * t));
+        const roadY = a.y + (b.y - a.y) * t + .012;
+        if (distance <= width && roadY > lowerHeight + .15) {
+          targetHeight = Math.min(targetHeight, Math.max(lowerHeight + .15, roadY - .9));
+        }
+      }
+      return Number.isFinite(targetHeight) ? Math.max(0, y - targetHeight) : 0;
+    };
+    for (let vertex = 0; vertex < vertices.count; vertex++) {
+      const drop = requiredDrop(vertices.getX(vertex), vertices.getZ(vertex), vertices.getY(vertex), ROAD_WIDTH / 2 + 7);
+      if (drop > 0) vertices.setY(vertex, vertices.getY(vertex) - drop);
+    }
+    if (clipFaces) {
+      const indices = geometry.index;
+      const triangleCount = (indices?.count ?? vertices.count) / 3;
+      for (let pass = 0; pass < 3; pass++) {
+        let changed = false;
+        for (let triangle = 0; triangle < triangleCount; triangle++) {
+          const vertexIndices = [0, 1, 2].map(corner => indices?.getX(triangle * 3 + corner) ?? triangle * 3 + corner);
+          let drop = 0;
+          for (let a = 0; a <= 4; a++) for (let b = 0; b <= 4 - a; b++) {
+            const c = 4 - a - b;
+            const x = (vertices.getX(vertexIndices[0]) * a + vertices.getX(vertexIndices[1]) * b + vertices.getX(vertexIndices[2]) * c) / 4;
+            const y = (vertices.getY(vertexIndices[0]) * a + vertices.getY(vertexIndices[1]) * b + vertices.getY(vertexIndices[2]) * c) / 4;
+            const z = (vertices.getZ(vertexIndices[0]) * a + vertices.getZ(vertexIndices[1]) * b + vertices.getZ(vertexIndices[2]) * c) / 4;
+            drop = Math.max(drop, requiredDrop(x, z, y, ROAD_WIDTH / 2));
+          }
+          if (drop <= .001) continue;
+          for (const index of vertexIndices) vertices.setY(index, vertices.getY(index) - drop);
+          changed = true;
+        }
+        if (!changed) break;
+      }
+    }
+    geometry.computeVertexNormals();
+  };
+  const outerSurface = surface(crossSections.map(section => section.outline), true);
+  clearAboveRoad(outerSurface);
+  const startCap = cap(section.startIndex, crossSections[0].outline);
+  clearAboveRoad(startCap);
+  const endCap = cap(section.endIndex, crossSections.at(-1)!.outline);
+  clearAboveRoad(endCap);
+  const innerSurface = surface(crossSections.map(() => arch), true);
+  clearAboveRoad(innerSurface, false);
+  const material = toon('#65775b');
+  material.side = THREE.DoubleSide;
+  const mountain = new THREE.Group();
+  mountain.add(
+    new THREE.Mesh(outerSurface, material),
+    new THREE.Mesh(innerSurface, material),
+    new THREE.Mesh(startCap, material),
+    new THREE.Mesh(endCap, material),
+  );
+  for (const child of mountain.children) {
+    child.castShadow = true;
+    child.receiveShadow = true;
+  }
+  return mountain;
+}
+
 function signTexture(title: string, subtitle: string) {
   const canvas = document.createElement('canvas'); canvas.width = 512; canvas.height = 224;
   const ctx = canvas.getContext('2d')!;
@@ -135,6 +334,7 @@ export function createWorld(track: MountainTrack, low: boolean) {
   world.add(ribbon(track, -.085, .085, .028, centerline, true));
   world.add(tireWear(track));
   world.add(drainageGutters(track, -1), drainageGutters(track, 1));
+  for (const section of track.tunnels) world.add(tunnel(track, section));
 
   for (const i of [0, track.points.length - 1]) {
     const p = track.points[i];
@@ -155,6 +355,7 @@ export function createWorld(track: MountainTrack, low: boolean) {
   // A continuous terrain surface follows the height of the nearest road section.
   const terrain = createTerrain(track, low);
   const ground = new THREE.Mesh(terrain, new THREE.MeshToonMaterial({ color: '#ffffff', vertexColors: true })); ground.receiveShadow = true; world.add(ground);
+  for (const section of track.tunnels) world.add(mountainSupport(track, section));
 
   // Guardrails use instancing, keeping an entire mountain pass to a few draw calls.
   const railData: { position: THREE.Vector3; next: THREE.Vector3 }[] = [];
@@ -191,7 +392,11 @@ export function createWorld(track: MountainTrack, low: boolean) {
       const x = p.x + p.nx * offset * side + (random() - .5) * 15;
       const z = p.z + p.nz * offset * side + (random() - .5) * 15;
       const near = track.closest(x, z);
-      if (near.distance < 13 || track.endpoint(x, z)) continue;
+      const insideTunnelMountain = track.tunnels.some(({ lowerIndex }) => {
+        const tunnelPoint = track.points[lowerIndex];
+        return Math.hypot(x - tunnelPoint.x, z - tunnelPoint.z) < 55;
+      });
+      if (near.distance < 13 || track.endpoint(x, z) || insideTunnelMountain) continue;
       const y = near.point.y - .55 + Math.min(1, Math.max(0, near.distance - 14) / 75) * (Math.sin(x * .018) * 15 + Math.cos(z * .026) * 12 - 9);
       trees.push({ x, y, z, h: 5 + random() * 8, color: new THREE.Color().setHSL(.24 + random() * .07, .16 + random() * .13, .17 + random() * .1) });
     }

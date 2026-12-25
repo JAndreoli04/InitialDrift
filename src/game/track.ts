@@ -1,12 +1,19 @@
 import { CatmullRomCurve3, Vector3 } from 'three';
 
 export interface TrackPoint { x: number; y: number; z: number; nx: number; nz: number; distance: number }
+export interface TrackTunnel { startIndex: number; endIndex: number; lowerIndex: number; upperIndex: number }
 export const ROAD_WIDTH = 14;
 export const TURNAROUND_RADIUS = 20;
+
+const TRACK_CROSSINGS = [[73, 196], [459, 724]] as const;
+const TUNNEL_CLEARANCE = 12.5;
+const TUNNEL_HALF_LENGTH = 26;
+const TUNNEL_RAMP_LENGTH = 70;
 
 export class MountainTrack {
   points: TrackPoint[];
   length: number;
+  tunnels: TrackTunnel[];
 
   constructor() {
     const control = [
@@ -42,6 +49,30 @@ export class MountainTrack {
       if (startBlend < 1) p.y = control[0].y + (p.y - control[0].y) * startBlend;
       if (endBlend < 1) p.y = control.at(-1)!.y + (p.y - control.at(-1)!.y) * endBlend;
     }
+    this.tunnels = TRACK_CROSSINGS.map(([aIndex, bIndex]) => {
+      const a = this.points[aIndex], b = this.points[bIndex];
+      const lowerIndex = a.y < b.y ? aIndex : bIndex;
+      const upperIndex = lowerIndex === aIndex ? bIndex : aIndex;
+      const lower = this.points[lowerIndex], upper = this.points[upperIndex];
+      const depth = Math.max(0, TUNNEL_CLEARANCE - (upper.y - lower.y));
+      const centerDistance = lower.distance;
+      for (const p of this.points) {
+        const distance = Math.abs(p.distance - centerDistance);
+        if (distance <= TUNNEL_HALF_LENGTH) p.y -= depth;
+        else if (distance < TUNNEL_HALF_LENGTH + TUNNEL_RAMP_LENGTH) {
+          const t = (distance - TUNNEL_HALF_LENGTH) / TUNNEL_RAMP_LENGTH;
+          p.y -= depth * (1 - t * t * (3 - 2 * t));
+        }
+      }
+      const startDistance = centerDistance - TUNNEL_HALF_LENGTH;
+      const endDistance = centerDistance + TUNNEL_HALF_LENGTH;
+      return {
+        lowerIndex,
+        upperIndex,
+        startIndex: this.points.findIndex(p => p.distance >= startDistance),
+        endIndex: this.points.findIndex(p => p.distance >= endDistance),
+      };
+    });
   }
 
   closest(x: number, z: number, previous?: number) {
