@@ -15,14 +15,14 @@ export function Drive({ car, settings, paused, setPaused, onSettings, onExit, on
 }) {
   const host = useRef<HTMLDivElement>(null);
   const callbacks = useRef({ setPaused, onRecord }); callbacks.current = { setPaused, onRecord };
-  const [hud, setHud] = useState(initialHud), [error, setError] = useState(false);
+  const [hud, setHud] = useState(initialHud), [error, setError] = useState<'graphics' | 'car' | null>(null);
   useEffect(() => {
     if (!host.current) return;
     let runtime: GameRuntime;
     try {
-      runtime = new GameRuntime(host.current, car, settings, setHud, () => callbacks.current.setPaused(p => !p), (session, combo) => callbacks.current.onRecord(session, combo));
+      runtime = new GameRuntime(host.current, car, settings, setHud, () => callbacks.current.setPaused(p => !p), (session, combo) => callbacks.current.onRecord(session, combo), error => { console.error('Unable to load the car:', error); setError('car'); });
       runtimeRef.current = runtime;
-    } catch (e) { console.error('Unable to start 3D driving:', e); setError(true); return; }
+    } catch (e) { console.error('Unable to start 3D driving:', e); setError('graphics'); return; }
     return () => { runtime.dispose(); runtimeRef.current = null; };
     // The runtime owns this driving session; settings are applied separately.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -32,7 +32,7 @@ export function Drive({ car, settings, paused, setPaused, onSettings, onExit, on
 
   return <main className="drive-screen">
     <div className="game-canvas" ref={host} />
-    {error ? <div className="game-error"><Gauge size={44} /><h1>LET’S GET YOU RUNNING.</h1><p>This game needs a browser with WebGL2 enabled. Try a current desktop browser with hardware acceleration switched on.</p><button className="button primary" onClick={() => onExit('home')}>BACK TO HOME <ArrowUpRight size={18} /></button></div> : <>
+    {error ? <div className="game-error"><Gauge size={44} /><h1>LET’S GET YOU RUNNING.</h1><p>{error === 'car' ? 'The car model could not be loaded. Check your connection and try again.' : 'This game needs a browser with WebGL2 enabled. Try a current desktop browser with hardware acceleration switched on.'}</p><button className="button primary" onClick={() => onExit('home')}>BACK TO HOME <ArrowUpRight size={18} /></button></div> : <>
       <div className="game-vignette" />
       <header className="hud-top">
         <div className="hud-location"><span className="live-dot" /> <div><strong>MT. AKINA</strong><span>FREE DRIVE <i /> {hud.progress < .5 ? 'UPPER PASS' : 'LOWER PASS'}</span></div></div>

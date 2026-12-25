@@ -9,6 +9,7 @@ export function CarPreview({ carId, animated = false, className = '' }: { carId:
   useEffect(() => {
     const host = element.current;
     if (!host) return;
+    setUnavailable(false);
     let renderer: THREE.WebGLRenderer;
     try { renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true }); }
     catch { setUnavailable(true); return; }
@@ -21,6 +22,7 @@ export function CarPreview({ carId, animated = false, className = '' }: { carId:
     const light = new THREE.DirectionalLight('#fff2d0', 3); light.position.set(-5, 8, 7); scene.add(light);
     const fill = new THREE.DirectionalLight('#c7dbe2', 1.2); fill.position.set(5, 3, -4); scene.add(fill);
     const car = createCarModel(carId); car.rotation.y = -.48; scene.add(car);
+    renderer.domElement.dataset.carReady = car.userData.ready ? 'false' : 'true';
     const shadowCanvas = document.createElement('canvas'); shadowCanvas.width = 128; shadowCanvas.height = 128;
     const ctx = shadowCanvas.getContext('2d')!;
     const gradient = ctx.createRadialGradient(64, 64, 4, 64, 64, 64); gradient.addColorStop(0, 'rgba(30,39,31,0.28)'); gradient.addColorStop(1, 'rgba(30,39,31,0)'); ctx.fillStyle = gradient; ctx.fillRect(0, 0, 128, 128);
@@ -35,6 +37,12 @@ export function CarPreview({ carId, animated = false, className = '' }: { carId:
       camera.left = -scale * aspect; camera.right = scale * aspect; camera.top = scale; camera.bottom = -scale; camera.updateProjectionMatrix();
       renderer.setSize(width, height); renderer.render(scene, camera);
     };
+    let active = true;
+    if (car.userData.ready) {
+      void (car.userData.ready as Promise<void>).then(() => { if (active) { renderer.domElement.dataset.carReady = 'true'; render(); } }).catch(error => {
+        if (active && error?.name !== 'AbortError') { console.error(`${carId} preview failed to load:`, error); setUnavailable(true); }
+      });
+    }
     const observer = new ResizeObserver(render); observer.observe(host); render();
     let frame = 0;
     const start = performance.now();
@@ -43,7 +51,7 @@ export function CarPreview({ carId, animated = false, className = '' }: { carId:
       renderer.render(scene, camera); frame = requestAnimationFrame(loop);
     };
     if (animated && !matchMedia('(prefers-reduced-motion: reduce)').matches) frame = requestAnimationFrame(loop);
-    return () => { cancelAnimationFrame(frame); observer.disconnect(); disposeObject(scene); renderer.dispose(); renderer.forceContextLoss(); renderer.domElement.remove(); };
+    return () => { active = false; cancelAnimationFrame(frame); observer.disconnect(); disposeObject(scene); renderer.dispose(); renderer.forceContextLoss(); renderer.domElement.remove(); };
   }, [carId, animated]);
   return <div ref={element} className={`car-preview ${className}`} aria-label={`${carId.toUpperCase()} 3D car preview`} role="img">{unavailable && <span className="preview-fallback">{carId.toUpperCase()}</span>}</div>;
 }

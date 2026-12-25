@@ -41,7 +41,7 @@ export class GameRuntime {
   private smokeClock = 0;
   private banked = -1;
 
-  constructor(private container: HTMLDivElement, private car: CarConfig, private settings: Settings, private onHud: (hud: HudSnapshot) => void, private onPause: () => void, private onRecord: (session: number, combo: number) => void) {
+  constructor(private container: HTMLDivElement, private car: CarConfig, private settings: Settings, private onHud: (hud: HudSnapshot) => void, private onPause: () => void, private onRecord: (session: number, combo: number) => void, private onModelError: (error: Error) => void) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, settings.quality === 'low' ? 1 : 1.75));
     this.renderer.shadowMap.enabled = settings.quality === 'high'; this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -57,6 +57,14 @@ export class GameRuntime {
     this.scene.add(this.sun, this.sun.target);
     this.scene.add(createWorld(mountainTrack, settings.quality === 'low'));
     this.carModel = createCarModel(car.id); this.scene.add(this.carModel);
+    this.renderer.domElement.dataset.carReady = this.carModel.userData.ready ? 'false' : 'true';
+    if (this.carModel.userData.ready) {
+      void (this.carModel.userData.ready as Promise<void>).then(() => {
+        if (!this.destroyed) this.renderer.domElement.dataset.carReady = 'true';
+      }).catch(error => {
+        if (!this.destroyed && error?.name !== 'AbortError') { this.setPaused(true); this.onModelError(error); }
+      });
+    }
     const smokeGeometry = new THREE.BufferGeometry();
     smokeGeometry.setAttribute('position', new THREE.BufferAttribute(this.smokePositions, 3));
     smokeGeometry.setAttribute('age', new THREE.BufferAttribute(this.smokeAges, 1));
@@ -127,7 +135,10 @@ export class GameRuntime {
     this.carModel.rotation.z = -v.steering * Math.min(Math.abs(v.speed) / 400, .035);
     for (const wheel of this.carModel.userData.wheels as THREE.Group[]) wheel.rotation.x += v.speed * dt / .36;
     for (const pivot of this.carModel.userData.frontPivots as THREE.Group[]) pivot.rotation.y = v.steering * .42;
-    (this.carModel.userData.taillights as THREE.MeshBasicMaterial).color.set(this.input.brake || this.input.handbrake ? '#ff4e30' : '#a94231');
+    const lights = (this.carModel.userData.brakeLights || [this.carModel.userData.taillights]) as THREE.MeshBasicMaterial[];
+    for (const light of lights) light.color.set(this.input.brake || this.input.handbrake ? '#ff4e30' : '#a94231');
+    const emissiveLights = (this.carModel.userData.emissiveBrakeLights || []) as THREE.MeshStandardMaterial[];
+    for (const light of emissiveLights) light.emissiveIntensity = this.input.brake || this.input.handbrake ? .9 : .05;
   }
 
   private updateCamera(dt: number, instant = false) {

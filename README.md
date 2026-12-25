@@ -51,10 +51,10 @@ Controlled forward slides above 25 km/h and between 12° and 70° of slip earn d
 - `src/App.tsx`, `src/components/`, `src/styles.css`: homepage, garage, settings, controls and driving HUD.
 - `src/game/simulation.ts`: fixed-step arcade vehicle handling and drift scoring, independent of rendering and audio.
 - `src/game/track.ts`, `world.ts`: road samples, turnarounds, terrain, vegetation and guardrails.
-- `src/game/models.ts`: procedural original car models shared by garage previews and gameplay.
+- `src/game/models.ts`, `detailed-cars.ts`, `r32.ts`: vehicle models shared by garage previews and gameplay.
 - `src/game/runtime.ts`, `audio.ts`: simulation loop, camera, input, particles, engine and tyre audio, and resource cleanup.
 - `src/store.ts`: validated, versioned local save data with storage-unavailable fallback.
 
-React + TypeScript, Three.js, Vite, Vitest and Playwright. Barlow and Barlow Condensed are bundled locally through Fontsource. Models, road, environment, UI, and nonmusical driving audio are created in code. There are no remotely loaded game assets, copied show clips, or soundtrack recordings. See [asset provenance](docs/ASSETS.md) for the original generated illustration and its full prompt.
+React + TypeScript, Three.js, Vite, Vitest and Playwright. Barlow and Barlow Condensed are bundled locally through Fontsource. The FC model, road geometry, environment, UI, and nonmusical driving audio are created in code. The AE86, FD and R32 use credited CC BY 4.0 models with modified materials and wheel pivots. See [asset provenance](docs/ASSETS.md) for the model licenses and the generated illustration and asphalt texture with their prompts.
 
 Graphics High enables soft shadows and a higher pixel ratio. Low reduces resolution, shadows and draw distance; starting a new drive on Low also uses fewer trees and terrain vertices. Camera shake can be disabled. UI motion follows the operating system's reduced-motion preference.

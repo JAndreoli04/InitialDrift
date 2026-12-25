@@ -7,7 +7,7 @@ export function Modal({ children, onClose, label, className = '' }: { children: 
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
     const oldOverflow = document.body.style.overflow; document.body.style.overflow = 'hidden';
-    const focusable = () => Array.from(panel.current?.querySelectorAll<HTMLElement>('button, input, [tabindex="0"]') || []);
+    const focusable = () => Array.from(panel.current?.querySelectorAll<HTMLElement>('button, input, a[href], [tabindex="0"]') || []);
     focusable()[0]?.focus();
     const keyboard = (e: KeyboardEvent) => {
       if (e.code === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); closeRef.current(); }

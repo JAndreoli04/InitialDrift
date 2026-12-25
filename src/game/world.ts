@@ -4,16 +4,60 @@ import { createTerrain } from './terrain';
 
 const toon = (color: string) => new THREE.MeshToonMaterial({ color });
 
-function ribbon(track: MountainTrack, from: number, to: number, lift: number, material: THREE.Material) {
-  const positions: number[] = [], indices: number[] = [];
+function ribbon(track: MountainTrack, from: number, to: number, lift: number, material: THREE.Material, line = false) {
+  const positions: number[] = [], indices: number[] = [], uvs: number[] = [];
   track.points.forEach((p, i) => {
-    for (const offset of [from, to]) positions.push(p.x + p.nx * offset, p.y + lift, p.z + p.nz * offset);
+    for (const offset of [from, to]) {
+      positions.push(p.x + p.nx * offset, p.y + lift, p.z + p.nz * offset);
+      uvs.push(line ? (offset - from) / (to - from) : offset / 3.5, p.distance / (line ? 8 : 3.5));
+    }
     if (i < track.points.length - 1) { const a = i * 2; indices.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); }
   });
   const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3)); geometry.setIndex(indices); geometry.computeVertexNormals();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2)); geometry.setIndex(indices); geometry.computeVertexNormals();
   const mesh = new THREE.Mesh(geometry, material); mesh.receiveShadow = true;
   return mesh;
+}
+
+function wornPaintTexture() {
+  const canvas = document.createElement('canvas'); canvas.width = 128; canvas.height = 512;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#ededed'; ctx.fillRect(0, 0, 128, 512);
+  let seed = 1751;
+  const random = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  for (let i = 0; i < 2400; i++) {
+    const value = Math.floor(100 + random() * 150);
+    ctx.fillStyle = `rgb(${value},${value},${value})`;
+    ctx.fillRect(random() * 128, random() * 512, 1 + random() * 3, 1 + random() * 7);
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.wrapS = THREE.RepeatWrapping; texture.wrapT = THREE.RepeatWrapping; texture.anisotropy = 4;
+  return texture;
+}
+
+function tireWear(track: MountainTrack) {
+  const positions: number[] = [], indices: number[] = [], colors: number[] = [];
+  for (let i = 8; i < track.points.length - 9; i++) {
+    const p = track.points[i], q = track.points[i + 1], before = track.points[i - 8], after = track.points[i + 8];
+    const bend = Math.abs(before.nx * after.nz - before.nz * after.nx);
+    if (bend < .08) continue;
+    for (const side of [-1, 1]) for (const lane of [-1, 1]) {
+      const offset = lane * 2.9 + side * .72;
+      const a = positions.length / 3;
+      for (const [point, shift] of [[p,-.10],[p,.10],[q,-.10],[q,.10]] as const) {
+        positions.push(point.x + point.nx * (offset + shift), point.y + .033, point.z + point.nz * (offset + shift));
+        const alpha = Math.min(.22, (bend - .08) * .8) * (.78 + .22 * Math.sin(point.distance * .17 + side));
+        colors.push(.10,.105,.105,Math.max(0,alpha));
+      }
+      indices.push(a,a+2,a+1,a+1,a+2,a+3);
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
+  geometry.setAttribute('color',new THREE.Float32BufferAttribute(colors,4)); geometry.setIndex(indices); geometry.computeVertexNormals();
+  const material = new THREE.MeshBasicMaterial({ vertexColors:true, transparent:true, depthWrite:false, side:THREE.DoubleSide });
+  return new THREE.Mesh(geometry,material);
 }
 
 function signTexture(title: string, subtitle: string) {
@@ -28,15 +72,25 @@ function signTexture(title: string, subtitle: string) {
 
 export function createWorld(track: MountainTrack, low: boolean) {
   const world = new THREE.Group();
-  const asphalt = toon('#414b49'), shoulder = toon('#9c9e80'), white = new THREE.MeshBasicMaterial({ color: '#dedfc8' });
+  const asphaltTexture = new THREE.TextureLoader().load('/asphalt-painted.jpg');
+  asphaltTexture.colorSpace = THREE.SRGBColorSpace;
+  asphaltTexture.wrapS = THREE.RepeatWrapping; asphaltTexture.wrapT = THREE.RepeatWrapping; asphaltTexture.anisotropy = low ? 2 : 8;
+  const asphalt = new THREE.MeshStandardMaterial({ color:'#91a1a8', map:asphaltTexture, roughness:.96, metalness:0 });
+  const shoulder = new THREE.MeshStandardMaterial({color:'#636d6b',roughness:.94});
+  const wear = wornPaintTexture();
+  const white = new THREE.MeshStandardMaterial({ color:'#dadbd1', roughness:.95, alphaMap:wear, transparent:true });
+  const centerline = new THREE.MeshStandardMaterial({color:'#c38e44',roughness:.95,alphaMap:wear,transparent:true});
   world.add(ribbon(track, -ROAD_WIDTH / 2 - 1.5, ROAD_WIDTH / 2 + 1.5, -.035, shoulder));
   world.add(ribbon(track, -ROAD_WIDTH / 2, ROAD_WIDTH / 2, .012, asphalt));
-  for (const offset of [-6.56, 6.56]) world.add(ribbon(track, offset - .07, offset + .07, .026, white));
-  for (const offset of [-.14, .14]) world.add(ribbon(track, offset - .055, offset + .055, .03, new THREE.MeshBasicMaterial({ color: '#dec477' })));
+  for (const offset of [-6.56, 6.56]) world.add(ribbon(track, offset - .065, offset + .065, .026, white, true));
+  world.add(ribbon(track, -.085, .085, .028, centerline, true));
+  world.add(tireWear(track));
 
   for (const i of [0, track.points.length - 1]) {
     const p = track.points[i];
     const pad = new THREE.Mesh(new THREE.CircleGeometry(TURNAROUND_RADIUS, 48), asphalt);
+    const padUV = pad.geometry.getAttribute('uv');
+    for (let j = 0; j < padUV.count; j++) padUV.setXY(j, padUV.getX(j) * (TURNAROUND_RADIUS * 2 / 3.5), padUV.getY(j) * (TURNAROUND_RADIUS * 2 / 3.5));
     pad.rotation.x = -Math.PI / 2; pad.position.set(p.x, p.y + .04, p.z); pad.receiveShadow = true; world.add(pad);
     const ring = new THREE.Mesh(new THREE.RingGeometry(TURNAROUND_RADIUS - .6, TURNAROUND_RADIUS - .4, 64), white);
     ring.rotation.x = -Math.PI / 2; ring.position.set(p.x, p.y + .055, p.z); world.add(ring);
@@ -63,8 +117,13 @@ export function createWorld(track: MountainTrack, low: boolean) {
       if (i % 4 === 0) poles.push(new THREE.Vector3(p.x + p.nx * 8.1 * side, p.y + .45, p.z + p.nz * 8.1 * side));
     }
   });
-  const rails = new THREE.InstancedMesh(new THREE.BoxGeometry(.13, .4, 1), toon('#b4bdb0'), railData.length);
-  const poleMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(.13, .95, .13), toon('#8b9c8e'), poles.length);
+  const railShape = new THREE.Shape();
+  railShape.moveTo(-.03,-.23); railShape.lineTo(.035,-.21); railShape.lineTo(.085,-.15); railShape.lineTo(.015,-.07);
+  railShape.lineTo(.015,.07); railShape.lineTo(.085,.15); railShape.lineTo(.035,.21); railShape.lineTo(-.03,.23);
+  railShape.lineTo(-.065,.18); railShape.lineTo(-.015,.10); railShape.lineTo(-.015,-.10); railShape.lineTo(-.065,-.18); railShape.closePath();
+  const railGeometry = new THREE.ExtrudeGeometry(railShape,{depth:1,bevelEnabled:false}); railGeometry.translate(0,0,-.5);
+  const rails = new THREE.InstancedMesh(railGeometry, new THREE.MeshStandardMaterial({color:'#8f9a95',metalness:.42,roughness:.55}), railData.length);
+  const poleMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(.12, .95, .12), new THREE.MeshStandardMaterial({color:'#7b8985',metalness:.36,roughness:.7}), poles.length);
   const dummy = new THREE.Object3D();
   railData.forEach(({ position, next }, i) => {
     dummy.position.copy(position).lerp(next, .5); dummy.lookAt(next); dummy.scale.set(1, 1, position.distanceTo(next) + .03); dummy.updateMatrix(); rails.setMatrixAt(i, dummy.matrix);
