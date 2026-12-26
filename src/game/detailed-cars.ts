@@ -49,7 +49,17 @@ function styleCar(source: THREE.Group, id: DetailedCar) {
         material.metalness = .22;
         material.envMap = environment;
         material.envMapIntensity = .38;
-      } else if ((id === 'ae86' && material.name === 'Windows') || (id === 'fd' && material.name === 'Glasswindow')) {
+      } else if (id === 'ae86' && material.name === 'Windows') {
+        material.color.set('#263437');
+        material.transparent = true;
+        material.opacity = .64;
+        material.depthWrite = false;
+        material.side = THREE.DoubleSide;
+        material.roughness = .37;
+        material.metalness = .08;
+        material.envMap = environment;
+        material.envMapIntensity = .19;
+      } else if (id === 'fd' && material.name === 'Glasswindow') {
         material.color.set('#18252a');
         material.transparent = false;
         material.opacity = 1;
@@ -113,6 +123,98 @@ function paintAe86Hood(group: THREE.Group, source: THREE.Group) {
   geometry.setIndex(indices); geometry.computeVertexNormals();
   const paint = dark.clone(); paint.side = THREE.DoubleSide;
   const hood = new THREE.Mesh(geometry, paint); hood.receiveShadow = true; group.add(hood);
+}
+
+function addAe86Interior(group: THREE.Group) {
+  const cabin = new THREE.Group();
+  cabin.name = 'AE86 interior';
+  group.add(cabin);
+
+  const carpet = new THREE.MeshStandardMaterial({ color: '#171c1b', roughness: .96 });
+  const vinyl = new THREE.MeshStandardMaterial({ color: '#242927', roughness: .82 });
+  const fabric = new THREE.MeshStandardMaterial({ color: '#303532', roughness: .94 });
+  const inset = new THREE.MeshStandardMaterial({ color: '#3c403a', roughness: .96 });
+  const trim = new THREE.MeshStandardMaterial({ color: '#101514', roughness: .58, metalness: .08 });
+  const metal = new THREE.MeshStandardMaterial({ color: '#a7a798', roughness: .38, metalness: .62 });
+  const glass = new THREE.MeshStandardMaterial({ color: '#b6b9a8', roughness: .3, metalness: .24 });
+  const display = new THREE.MeshStandardMaterial({ color: '#111817', roughness: .52, emissive: '#899474', emissiveIntensity: .12 });
+
+  const add = (name: string, geometry: THREE.BufferGeometry, material: THREE.Material, position: [number, number, number], rotation?: [number, number, number]) => {
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.name = name;
+    mesh.position.set(...position);
+    if (rotation) mesh.rotation.set(...rotation);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    cabin.add(mesh);
+    return mesh;
+  };
+  const box = (name: string, size: [number, number, number], position: [number, number, number], material: THREE.Material, radius = .02, rotation?: [number, number, number]) =>
+    add(name, new RoundedBoxGeometry(...size, 3, radius), material, position, rotation);
+  const rod = (name: string, start: THREE.Vector3, end: THREE.Vector3, radius: number, material: THREE.Material) => {
+    const direction = end.clone().sub(start);
+    const mesh = add(name, new THREE.CylinderGeometry(radius, radius, direction.length(), 8), material, [
+      (start.x + end.x) / 2, (start.y + end.y) / 2, (start.z + end.z) / 2,
+    ]);
+    mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction.normalize());
+    return mesh;
+  };
+
+  box('Cabin floor', [1.08, .09, 1.64], [0, .47, -.16], carpet, .025);
+  box('Dashboard', [1.03, .16, .30], [0, .80, .66], vinyl, .045, [-.05, 0, 0]);
+  box('Dashboard brow', [.98, .035, .13], [0, .89, .60], trim, .015, [-.08, 0, 0]);
+  box('Center stack', [.25, .28, .12], [.13, .68, .48], vinyl, .025, [-.15, 0, 0]);
+  box('Center stack display', [.14, .055, .012], [.13, .77, .548], display, .006);
+  for (const x of [.08, .13, .18]) {
+    box(`Center vent ${x}`, [.027, .012, .009], [x, .84, .545], trim, .003);
+  }
+  for (const x of [-.39, -.27]) {
+    add(`Instrument dial ${x}`, new THREE.CircleGeometry(.041, 24), display, [x, .855, .821]);
+    add(`Instrument bezel ${x}`, new THREE.TorusGeometry(.041, .004, 5, 24), metal, [x, .855, .825]);
+    rod(`Instrument needle ${x}`, new THREE.Vector3(x, .855, .829), new THREE.Vector3(x + .018, .878, .829), .002, glass);
+  }
+  box('Passenger glovebox', [.32, .065, .012], [.29, .755, .818], trim, .008);
+  box('Glovebox latch', [.045, .009, .009], [.29, .755, .827], metal, .003);
+
+  box('Center tunnel', [.24, .13, .78], [.02, .54, -.02], carpet, .04, [-.04, 0, 0]);
+  box('Center console', [.22, .09, .38], [.02, .61, .12], vinyl, .03, [-.08, 0, 0]);
+  rod('Gear lever', new THREE.Vector3(.02, .64, .07), new THREE.Vector3(.02, .76, .02), .012, metal);
+  add('Gear knob', new THREE.SphereGeometry(.025, 12, 10), trim, [.02, .77, .02]);
+  rod('Handbrake', new THREE.Vector3(-.08, .64, -.02), new THREE.Vector3(-.09, .72, -.12), .009, metal);
+  add('Handbrake grip', new THREE.SphereGeometry(.018, 10, 8), trim, [-.09, .72, -.12]);
+
+  const steering = new THREE.Vector3(-.30, .90, .43);
+  add('Steering wheel rim', new THREE.TorusGeometry(.105, .009, 8, 32), trim, [steering.x, steering.y, steering.z]);
+  add('Steering wheel hub', new THREE.CylinderGeometry(.025, .025, .025, 16), metal, [steering.x, steering.y, steering.z], [Math.PI / 2, 0, 0]);
+  for (const angle of [Math.PI / 2, Math.PI * 7 / 6, Math.PI * 11 / 6]) {
+    const end = new THREE.Vector3(steering.x + Math.cos(angle) * .083, steering.y + Math.sin(angle) * .083, steering.z);
+    rod('Steering spoke', steering, end, .006, metal);
+  }
+  rod('Steering column', new THREE.Vector3(steering.x, .82, .52), steering, .018, trim);
+
+  for (const side of [-1, 1]) {
+    const x = side * .285;
+    box(`Front seat ${side} cushion`, [.34, .12, .40], [x, .57, .02], fabric, .055, [-.04, 0, 0]);
+    box(`Front seat ${side} back`, [.35, .44, .14], [x, .81, -.13], fabric, .055, [-.10, 0, 0]);
+    box(`Front seat ${side} center insert`, [.22, .31, .012], [x, .82, -.052], inset, .035, [-.10, 0, 0]);
+    box(`Front seat ${side} headrest`, [.21, .16, .13], [x, 1.09, -.20], fabric, .05, [-.08, 0, 0]);
+    rod(`Front seat ${side} headrest post`, new THREE.Vector3(x - .055, 1.00, -.15), new THREE.Vector3(x - .055, 1.04, -.15), .006, metal);
+    rod(`Front seat ${side} headrest post`, new THREE.Vector3(x + .055, 1.00, -.15), new THREE.Vector3(x + .055, 1.04, -.15), .006, metal);
+    box(`Door card ${side}`, [.035, .25, .76], [side * .48, .68, -.18], vinyl, .018);
+    box(`Door armrest ${side}`, [.07, .045, .34], [side * .45, .66, -.15], trim, .018);
+    box(`Door pull ${side}`, [.025, .025, .12], [side * .43, .70, -.06], metal, .01);
+  }
+  box('Rear seat cushion', [.72, .12, .35], [0, .57, -.91], fabric, .05);
+  box('Rear seat back', [.72, .34, .13], [0, .77, -1.07], fabric, .05, [-.08, 0, 0]);
+  for (const x of [-.22, .22]) {
+    box(`Rear headrest ${x}`, [.18, .13, .11], [x, .99, -1.10], fabric, .035);
+  }
+
+  box('Interior mirror mount', [.035, .09, .025], [0, 1.14, .28], trim, .01, [.25, 0, 0]);
+  box('Rear-view mirror', [.16, .055, .035], [0, 1.11, .25], metal, .012);
+  for (const side of [-1, 1]) {
+    box(`Sun visor ${side}`, [.27, .035, .13], [side * .22, 1.15, .20], vinyl, .012, [-.1, 0, 0]);
+  }
 }
 
 function addFdPopups(group: THREE.Group, source: THREE.Group) {
@@ -275,7 +377,7 @@ async function prepare(group: THREE.Group, id: DetailedCar, signal: AbortSignal)
   source.position.set(-center.x * sx, -bounds.min.y * sy, -axleMidpoint * sz);
   group.add(source);
   group.updateMatrixWorld(true);
-  if (id === 'ae86') paintAe86Hood(group, source);
+  if (id === 'ae86') { paintAe86Hood(group, source); addAe86Interior(group); }
   if (id === 'fd') { addFdPopups(group, source); addFdPlates(group, source); }
   separateRearLights(group, source, id);
   const wheels = spec.wheels.map(name => rigWheel(group, source, name, id));

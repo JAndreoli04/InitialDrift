@@ -8,7 +8,7 @@ describe('local progress', () => {
   });
   afterEach(() => vi.unstubAllGlobals());
   it('round-trips settings, selected car, and records', () => {
-    const data = readSave(); data.selectedCar = 'fd'; data.settings.volume = .8; data.records.fd = { session: 900, combo: 500 };
+    const data = readSave(); data.selectedCar = 'r32-low'; data.settings.volume = .8; data.records['r32-low'] = { session: 900, combo: 500 };
     writeSave(data); expect(readSave()).toEqual(data);
   });
   it('sanitizes malformed settings and ignores unsupported save versions', () => {

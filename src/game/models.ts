@@ -3,6 +3,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { getCar, type CarId } from './cars';
 import { createR32Model } from './r32';
 import { createDetailedCarModel } from './detailed-cars';
+import { createLowPolyCarModel } from './low-poly-cars';
 
 type Section = { z: number; width: number; top: number };
 type BodySpec = {
@@ -34,6 +35,16 @@ const SPECS: Record<CarId, BodySpec> = {
     {z:-.70,width:.89,top:.90},{z:.50,width:.89,top:.89},{z:1.45,width:.90,top:.86},
     {z:2.05,width:.84,top:.79},{z:2.33,width:.77,top:.72}],
     wheelbase:1.47, roofHeight:1.44, roofFront:.22, roofRear:-.96, windshieldBase:1.04, rearBase:-1.89, cabinWidth:.67 },
+  'r32-low': { sections: [
+    {z:-2.33,width:.77,top:.75},{z:-2.02,width:.86,top:.85},{z:-1.48,width:.90,top:.89},
+    {z:-.70,width:.89,top:.90},{z:.50,width:.89,top:.89},{z:1.45,width:.90,top:.86},
+    {z:2.05,width:.84,top:.79},{z:2.33,width:.77,top:.72}],
+    wheelbase:1.47, roofHeight:1.44, roofFront:.22, roofRear:-.96, windshieldBase:1.04, rearBase:-1.89, cabinWidth:.67 },
+  'rx7-low': { sections: [
+    {z:-2.14,width:.71,top:.70},{z:-1.82,width:.79,top:.79},{z:-1.32,width:.84,top:.84},
+    {z:-.60,width:.83,top:.82},{z:.40,width:.82,top:.79},{z:1.25,width:.83,top:.75},
+    {z:1.82,width:.77,top:.68},{z:2.14,width:.70,top:.60}],
+    wheelbase:1.31, roofHeight:1.33, roofFront:-.08, roofRear:-.82, windshieldBase:.78, rearBase:-1.87, cabinWidth:.62 },
 };
 
 const vec = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
@@ -259,13 +270,14 @@ const hasDetailedModel = (id: CarId): boolean => id === 'r32';
 
 export function createCarModel(id: CarId) {
   if (id === 'ae86' || id === 'fd') return createDetailedCarModel(id);
+  if (id === 'r32-low' || id === 'rx7-low') return createLowPolyCarModel(id);
   if (hasDetailedModel(id)) return createR32Model();
   return createProceduralCarModel(id);
 }
 
 function createProceduralCarModel(id: CarId) {
   const spec = SPECS[id], config = getCar(id), group = new THREE.Group();
-  const paintColor: Record<CarId,string> = { ae86:'#d3d2c5', fc:'#d5d4ca', fd:'#c99c1b', r32:'#596267' };
+  const paintColor: Record<CarId,string> = { ae86:'#d3d2c5', fc:'#d5d4ca', fd:'#c99c1b', r32:'#596267', 'r32-low':'#414653', 'rx7-low':'#f6c51b' };
   const paintTexture = paintedBodyTexture(), reflections = paintedReflections();
   const body = new THREE.MeshStandardMaterial({ color: paintColor[id], map:paintTexture, envMap:reflections, envMapIntensity:.48, roughness:.48, metalness:.22, vertexColors:true, side:THREE.DoubleSide });
   const paint = new THREE.MeshStandardMaterial({ color:paintColor[id], map:paintTexture, envMap:reflections, envMapIntensity:.48, roughness:.42, metalness:.22, side:THREE.DoubleSide });
@@ -401,7 +413,7 @@ function createProceduralCarModel(id: CarId) {
       for (let i=0;i<3;i++) rounded(group,[.009,.11,.012],[side*.48+(i-1)*.12,.70,start-.062],trim,.002);
     }
   }
-  const plateNumbers: Record<CarId,string> = { ae86:'13-954', fc:'21-619', fd:'23-739', r32:'32-240' };
+  const plateNumbers: Record<CarId,string> = { ae86:'13-954', fc:'21-619', fd:'23-739', r32:'32-240', 'r32-low':'32-240', 'rx7-low':'21-619' };
   const plate = new THREE.Mesh(new THREE.PlaneGeometry(.36,.18), new THREE.MeshBasicMaterial({map:labelTexture(plateNumbers[id],'群馬 55'),side:THREE.DoubleSide}));
   plate.position.set(0,.61,start-.055); plate.rotation.y=Math.PI; group.add(plate);
   const badge = new THREE.Mesh(new THREE.PlaneGeometry(.21,.05),new THREE.MeshBasicMaterial({map:labelTexture(id === 'ae86' ? 'TRUENO' : config.code,'',true),side:THREE.DoubleSide}));
