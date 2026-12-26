@@ -134,8 +134,12 @@ export class GameRuntime {
     const heading = p.heading + Math.atan2(Math.sin(v.heading - p.heading), Math.cos(v.heading - p.heading)) * alpha;
     const wheels = this.carModel.userData.wheels as THREE.Group[];
     const frontPivots = this.carModel.userData.frontPivots as THREE.Group[];
-    const rearAxles = wheels.map(wheel => wheel.parent)
-      .filter((group): group is THREE.Group => group instanceof THREE.Group && !frontPivots.includes(group));
+    // Wheel animation now nests rolling under a fixed camber group.  Read the
+    // steering pivot explicitly instead of assuming the rolling group's direct
+    // parent is the axle pivot.
+    const wheelPivots = wheels.map(wheel => wheel.userData.steeringPivot as THREE.Group | undefined)
+      .filter((group): group is THREE.Group => group instanceof THREE.Group);
+    const rearAxles = wheelPivots.filter(group => !frontPivots.includes(group));
     const fallbackHalfLength = typeof this.carModel.userData.length === 'number' ? this.carModel.userData.length : 2.1;
     const modelScale = this.carModel.scale.z;
     const frontOffset = (frontPivots.length

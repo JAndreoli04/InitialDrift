@@ -351,6 +351,7 @@ function rigWheel(group: THREE.Group, source: THREE.Group, name: string, id: Det
   steering.add(camber);
   const rolling = new THREE.Group();
   camber.add(rolling);
+  rolling.userData.steeringPivot = steering;
   copyParts(component, rolling, inverseCar, center);
   if (id === 'fd' && name.startsWith('front_')) {
     // The original show-car mesh has ~32° of steering baked into both front
