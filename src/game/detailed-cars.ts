@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import ae86Url from '../assets/ae86-martin-trafas.glb?url';
+import ae86Url from '../assets/ae86-stylized.glb?url';
 import fdUrl from '../assets/fd-wallon.glb?url';
 import { disposeObject } from './dispose';
 import { makeReflections } from './r32';
@@ -217,6 +217,10 @@ function addAe86Interior(group: THREE.Group) {
   }
 }
 
+// Kept for the preserved source AE86; the stylized GLB already includes this work.
+void paintAe86Hood;
+void addAe86Interior;
+
 function addFdPopups(group: THREE.Group, source: THREE.Group) {
   const body = source.getObjectByName('Plane_Car_body_0') as THREE.Mesh | undefined;
   if (!body || !(body.material instanceof THREE.MeshStandardMaterial)) return;
@@ -327,12 +331,26 @@ function rigWheel(group: THREE.Group, source: THREE.Group, name: string, id: Det
   if (!component) throw new Error(`${id} wheel ${name} is missing`);
   group.updateMatrixWorld(true);
   const inverseCar = group.matrixWorld.clone().invert();
-  const center = new THREE.Box3().setFromObject(component).getCenter(new THREE.Vector3()).applyMatrix4(inverseCar);
+  // The brake disc and other offset pieces skew the combined component bounds.
+  // Use the tire's own bounds as the rolling centre so the spin axis runs
+  // through the tire, rim and hub rather than through an asymmetric assembly.
+  let tire: THREE.Object3D | undefined;
+  component.traverse(object => { if (!tire && /tire/i.test(object.name)) tire = object; });
+  const center = new THREE.Box3().setFromObject(tire ?? component).getCenter(new THREE.Vector3()).applyMatrix4(inverseCar);
   const steering = new THREE.Group();
   steering.position.copy(center);
   group.add(steering);
+  // Camber must be a fixed pivot above the rolling wheel.  Spinning a wheel
+  // whose tilt is baked into its geometry around an un-tilted X axis makes
+  // the rim precess visually.  This keeps the wheel axle tilted while the
+  // child rolling group spins around that axle.
+  const camber = new THREE.Group();
+  // The imported wheel geometry already carries its static visual camber.
+  // Keep a dedicated pivot for it, but do not apply a second tilt here.
+  camber.rotation.z = 0;
+  steering.add(camber);
   const rolling = new THREE.Group();
-  steering.add(rolling);
+  camber.add(rolling);
   copyParts(component, rolling, inverseCar, center);
   if (id === 'fd' && name.startsWith('front_')) {
     // The original show-car mesh has ~32° of steering baked into both front
@@ -377,7 +395,7 @@ async function prepare(group: THREE.Group, id: DetailedCar, signal: AbortSignal)
   source.position.set(-center.x * sx, -bounds.min.y * sy, -axleMidpoint * sz);
   group.add(source);
   group.updateMatrixWorld(true);
-  if (id === 'ae86') { paintAe86Hood(group, source); addAe86Interior(group); }
+  // The stylized AE86 GLB already carries its own authored body treatment.
   if (id === 'fd') { addFdPopups(group, source); addFdPlates(group, source); }
   separateRearLights(group, source, id);
   const wheels = spec.wheels.map(name => rigWheel(group, source, name, id));
