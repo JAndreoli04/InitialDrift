@@ -1,4 +1,5 @@
 import { CatmullRomCurve3, Vector3 } from 'three';
+import akinaLayout from './akina-layout.json';
 
 export interface TrackPoint { x: number; y: number; z: number; nx: number; nz: number; distance: number }
 export interface TrackTunnel { startIndex: number; endIndex: number; lowerIndex: number; upperIndex: number }
@@ -15,7 +16,26 @@ export class MountainTrack {
   length: number;
   tunnels: TrackTunnel[];
 
-  constructor() {
+  constructor(layout?: number[][]) {
+    if (layout) {
+      const source = layout.map(([x, y, z]) => new Vector3(x, y, z));
+      const distances = [0];
+      for (let i = 1; i < source.length; i++) distances.push(distances[i - 1] + source[i].distanceTo(source[i - 1]));
+      this.length = distances[distances.length - 1];
+      const count = Math.ceil(this.length / 3);
+      let segment = 0;
+      this.points = Array.from({ length: count + 1 }, (_, i) => {
+        const distance = this.length * i / count;
+        while (segment < source.length - 2 && distances[segment + 1] < distance) segment++;
+        const a = source[segment], b = source[segment + 1];
+        const span = distances[segment + 1] - distances[segment];
+        const p = a.clone().lerp(b, span ? (distance - distances[segment]) / span : 0);
+        const dx = b.x - a.x, dz = b.z - a.z, length = Math.hypot(dx, dz) || 1;
+        return { x: p.x, y: p.y, z: p.z, nx: dz / length, nz: -dx / length, distance };
+      });
+      this.tunnels = [];
+      return;
+    }
     const control = [
       [110, 435], [111, 418], [113, 399], [117, 382], [123, 366], [128, 350],
       [127, 338], [120, 328], [110, 323], [103, 326], [100, 335], [103, 345],
@@ -141,3 +161,6 @@ export class MountainTrack {
 }
 
 export const mountainTrack = new MountainTrack();
+export const akinaNightTrack = new MountainTrack(akinaLayout);
+export type MapId = 'classic' | 'akina-night';
+export const trackForMap = (map: MapId) => map === 'akina-night' ? akinaNightTrack : mountainTrack;

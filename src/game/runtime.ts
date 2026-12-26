@@ -1,9 +1,10 @@
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { CarConfig } from './cars';
 import type { Settings } from '../store';
 import { DrivingAudio } from './audio';
 import { createCarModel, disposeObject } from './models';
-import { mountainTrack } from './track';
+import { trackForMap, type MapId, type MountainTrack } from './track';
 import { bankCombo, createScore, createVehicle, EMPTY_INPUT, recoverVehicle, shiftGear, stepVehicle, type DriveInput } from './simulation';
 import { createWorld } from './world';
 
@@ -17,8 +18,9 @@ export class GameRuntime {
   private scene = new THREE.Scene();
   private renderer: THREE.WebGLRenderer;
   private camera = new THREE.PerspectiveCamera(62, 1, .15, 1800);
-  private vehicle = createVehicle(mountainTrack);
-  private previousPose = { x: this.vehicle.x, y: this.vehicle.y, z: this.vehicle.z, heading: this.vehicle.heading };
+  private track: MountainTrack;
+  private vehicle: ReturnType<typeof createVehicle>;
+  private previousPose: { x: number; y: number; z: number; heading: number };
   private score = createScore();
   private carModel: THREE.Group;
   private audio = new DrivingAudio();
@@ -40,22 +42,56 @@ export class GameRuntime {
   private smokeCursor = 0;
   private smokeClock = 0;
   private banked = -1;
+  private mapLoading = false;
+  private nightLights: THREE.PointLight[] = [];
 
-  constructor(private container: HTMLDivElement, private car: CarConfig, private settings: Settings, private onHud: (hud: HudSnapshot) => void, private onPause: () => void, private onRecord: (session: number, combo: number) => void, private onModelError: (error: Error) => void) {
+  constructor(private container: HTMLDivElement, private car: CarConfig, private settings: Settings, private map: MapId, private onHud: (hud: HudSnapshot) => void, private onPause: () => void, private onRecord: (session: number, combo: number) => void, private onModelError: (error: Error) => void, private onMapReady: () => void, private onMapError: (error: Error) => void) {
+    this.track = trackForMap(map);
+    this.vehicle = createVehicle(this.track);
+    this.previousPose = { x: this.vehicle.x, y: this.vehicle.y, z: this.vehicle.z, heading: this.vehicle.heading };
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, settings.quality === 'low' ? 1 : 1.75));
     this.renderer.shadowMap.enabled = settings.quality === 'high'; this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.container.appendChild(this.renderer.domElement);
     this.renderer.domElement.setAttribute('aria-label', '3D driving view of Mt. Akina');
-    this.scene.background = new THREE.Color('#c8d1b7'); this.scene.fog = new THREE.Fog('#a9bba7', 110, settings.quality === 'low' ? 320 : 520);
-    this.scene.add(new THREE.HemisphereLight('#f8eed0', '#5d766b', 2.2));
-    this.sun = new THREE.DirectionalLight('#ffe2a6', 2.8);
+    const night = map === 'akina-night';
+    this.scene.background = new THREE.Color(night ? '#101a2a' : '#c8d1b7'); this.scene.fog = new THREE.Fog(night ? '#202e40' : '#a9bba7', night ? 55 : 110, night ? 330 : settings.quality === 'low' ? 320 : 520);
+    this.scene.add(new THREE.HemisphereLight(night ? '#728db4' : '#f8eed0', night ? '#182820' : '#5d766b', night ? .8 : 2.2));
+    this.sun = new THREE.DirectionalLight(night ? '#819ac8' : '#ffe2a6', night ? .8 : 2.8);
     this.sun.castShadow = true; this.sun.shadow.mapSize.set(1024, 1024);
     this.sun.shadow.camera.left = -28; this.sun.shadow.camera.right = 28; this.sun.shadow.camera.top = 28; this.sun.shadow.camera.bottom = -28;
     this.sun.shadow.camera.near = 1; this.sun.shadow.camera.far = 240; this.sun.shadow.normalBias = .04; this.sun.shadow.bias = -.0002;
     this.scene.add(this.sun, this.sun.target);
-    this.scene.add(createWorld(mountainTrack, settings.quality === 'low'));
+    if (night) {
+      this.mapLoading = true;
+      this.renderer.domElement.dataset.mapReady = 'false';
+      new GLTFLoader().load('/maps/akina-night.glb', gltf => {
+        if (this.destroyed) { disposeObject(gltf.scene); return; }
+        // Batch repeated Blender meshes, especially trees and roadside assets.
+        gltf.scene.updateMatrixWorld(true);
+        const groups = new Map<string, THREE.Mesh[]>();
+        gltf.scene.traverse(object => {
+          if (!(object instanceof THREE.Mesh)) return;
+          const materials = Array.isArray(object.material) ? object.material : [object.material];
+          const key = `${object.geometry.uuid}:${materials.map(material => material.uuid).join(',')}`;
+          const group = groups.get(key) ?? []; group.push(object); groups.set(key, group);
+        });
+        for (const meshes of groups.values()) {
+          if (meshes.length < 2) continue;
+          const batch = new THREE.InstancedMesh(meshes[0].geometry, meshes[0].material, meshes.length);
+          meshes.forEach((mesh, i) => { batch.setMatrixAt(i, mesh.matrixWorld); mesh.visible = false; });
+          batch.computeBoundingSphere(); gltf.scene.add(batch);
+        }
+        this.scene.add(gltf.scene);
+        this.renderer.domElement.dataset.mapReady = 'true';
+        this.mapLoading = false; this.onMapReady();
+      }, undefined, error => { if (!this.destroyed) { this.mapLoading = false; this.setPaused(true); this.onMapError(error instanceof Error ? error : new Error('Unable to load the map')); } });
+      for (let i = 0; i < 4; i++) {
+        const light = new THREE.PointLight('#ffb35c', 75, 26, 2);
+        this.nightLights.push(light); this.scene.add(light);
+      }
+    } else this.scene.add(createWorld(this.track, settings.quality === 'low'));
     this.carModel = createCarModel(car.id); this.scene.add(this.carModel);
     this.renderer.domElement.dataset.carReady = this.carModel.userData.ready ? 'false' : 'true';
     if (this.carModel.userData.ready) {
@@ -115,10 +151,10 @@ export class GameRuntime {
     this.settings = settings; this.audio.setVolume(settings.volume);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, settings.quality === 'low' ? 1 : 1.75));
     this.renderer.shadowMap.enabled = settings.quality === 'high'; this.resize();
-    (this.scene.fog as THREE.Fog).far = settings.quality === 'low' ? 320 : 520;
+    (this.scene.fog as THREE.Fog).far = this.map === 'akina-night' ? 330 : settings.quality === 'low' ? 320 : 520;
   }
   recover() {
-    recoverVehicle(this.vehicle, this.score, mountainTrack);
+    recoverVehicle(this.vehicle, this.score, this.track);
     this.rememberPose(); this.syncModel(0, 1); this.updateCamera(1, true);
   }
 
@@ -148,7 +184,7 @@ export class GameRuntime {
     const rearOffset = (rearAxles.length
       ? rearAxles.reduce((sum, axle) => sum + axle.position.z, 0) / rearAxles.length
       : -fallbackHalfLength) * modelScale;
-    const contact = mountainTrack.contactPose(x, z, heading, frontOffset, rearOffset, v.trackIndex);
+    const contact = this.track.contactPose(x, z, heading, frontOffset, rearOffset, v.trackIndex);
     this.carModel.position.set(x, contact.y + .08, z);
     this.carModel.rotation.set(contact.pitch, heading, -v.steering * Math.min(Math.abs(v.speed) / 400, .035), 'YXZ');
     for (const wheel of wheels) wheel.rotation.x += v.speed * dt / .36;
@@ -172,6 +208,16 @@ export class GameRuntime {
     if (this.settings.shake && Math.abs(v.speed) > 14 && !this.paused) this.camera.position.y += Math.sin(performance.now() * .035) * Math.min(.025, Math.abs(v.speed) * .0005);
     this.camera.lookAt(this.cameraTarget); this.camera.fov += ((62 + Math.min(Math.abs(v.speed) * .18, 9)) - this.camera.fov) * blend; this.camera.updateProjectionMatrix();
     this.sun.position.set(v.x + 65, v.y + 100, v.z + 35); this.sun.target.position.set(v.x, v.y, v.z);
+    if (this.nightLights.length) {
+      const current = this.track.points[v.trackIndex].distance;
+      const base = Math.floor((current - 20) / 40);
+      this.nightLights.forEach((light, i) => {
+        const distance = Math.max(0, Math.min(this.track.length, 20 + (base + i - 1) * 40));
+        const index = Math.min(this.track.points.length - 1, Math.round(distance / this.track.length * (this.track.points.length - 1)));
+        const p = this.track.points[index], side = (base + i) % 2 ? -1 : 1;
+        light.position.set(p.x + p.nx * side * 7.7, p.y + 5.2, p.z + p.nz * side * 7.7);
+      });
+    }
   }
 
   private updateSmoke(dt: number) {
@@ -195,8 +241,8 @@ export class GameRuntime {
   }
 
   getSnapshot(): HudSnapshot {
-    const v = this.vehicle, s = this.score, p = mountainTrack.points[v.trackIndex];
-    return { speed: Math.round(Math.abs(v.speed) * 3.6), gear: v.gear, rpm: v.rpm, score: Math.floor(s.total), combo: Math.floor(s.combo * s.multiplier), multiplier: s.multiplier, bestCombo: s.bestCombo, drifting: s.drifting, slip: Math.round(Math.abs(v.slip)), message: s.messageTime > 0 ? s.message : '', progress: p.distance / mountainTrack.length, x: v.x, z: v.z, heading: v.heading, reverse: v.speed < -.5 };
+    const v = this.vehicle, s = this.score, p = this.track.points[v.trackIndex];
+    return { speed: Math.round(Math.abs(v.speed) * 3.6), gear: v.gear, rpm: v.rpm, score: Math.floor(s.total), combo: Math.floor(s.combo * s.multiplier), multiplier: s.multiplier, bestCombo: s.bestCombo, drifting: s.drifting, slip: Math.round(Math.abs(v.slip)), message: s.messageTime > 0 ? s.message : '', progress: p.distance / this.track.length, x: v.x, z: v.z, heading: v.heading, reverse: v.speed < -.5 };
   }
 
   endSession() { bankCombo(this.score); this.onRecord(this.score.total, this.score.bestCombo); }
@@ -205,11 +251,11 @@ export class GameRuntime {
     if (this.destroyed) return;
     this.frame = requestAnimationFrame(this.animate);
     const dt = this.previous ? Math.min((timestamp - this.previous) / 1000, .08) : 1 / 60; this.previous = timestamp;
-    if (!this.paused) {
+    if (!this.paused && !this.mapLoading) {
       this.accumulator += dt;
       while (this.accumulator >= 1 / 60) {
         this.rememberPose();
-        stepVehicle(this.vehicle, this.input, this.car, mountainTrack, this.score, 1 / 60, this.settings.sensitivity);
+        stepVehicle(this.vehicle, this.input, this.car, this.track, this.score, 1 / 60, this.settings.sensitivity);
         this.accumulator -= 1 / 60;
       }
       this.syncModel(dt, this.accumulator / (1 / 60)); this.updateSmoke(dt); this.updateCamera(dt);
