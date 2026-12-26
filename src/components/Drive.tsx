@@ -2,17 +2,17 @@ import { useEffect, useRef, useState, type MutableRefObject } from 'react';
 import { ArrowLeft, ArrowUpRight, Award, Flag, Gauge, MapPin, Pause, RotateCcw, Settings2 } from 'lucide-react';
 import type { CarConfig } from '../game/cars';
 import { GameRuntime, type HudSnapshot } from '../game/runtime';
-import { trackForMap, type MapId } from '../game/track';
+import { mountainTrack } from '../game/track';
 import type { Settings } from '../store';
 
 const initialHud: HudSnapshot = { speed: 0, gear: 1, rpm: 1000, score: 0, combo: 0, multiplier: 1, bestCombo: 0, drifting: false, slip: 0, message: '', progress: 0, x: 0, z: 0, heading: Math.PI, reverse: false };
 
-export function Drive({ car, map, settings, paused, setPaused, onSettings, onExit, onRecord, best, runtimeRef }: {
-  car: CarConfig; map: MapId; settings: Settings; paused: boolean; setPaused: (paused: boolean | ((v: boolean) => boolean)) => void;
+export function Drive({ car, settings, paused, setPaused, onSettings, onExit, onRecord, best, runtimeRef }: {
+  car: CarConfig; settings: Settings; paused: boolean; setPaused: (paused: boolean | ((v: boolean) => boolean)) => void;
   onSettings: () => void; onExit: (target: 'home' | 'garage') => void; onRecord: (session: number, combo: number) => void;
   best: number; runtimeRef: MutableRefObject<GameRuntime | null>;
 }) {
-  const track = trackForMap(map);
+  const track = mountainTrack;
   const route = track.points.filter((_, i) => i % 4 === 0).map((p, i) => `${i ? 'L' : 'M'}${p.x.toFixed(1)},${p.z.toFixed(1)}`).join(' ');
   const xs = track.points.map(p => p.x), zs = track.points.map(p => p.z);
   const minX = Math.min(...xs) - 50, minZ = Math.min(...zs) - 50;
@@ -20,18 +20,18 @@ export function Drive({ car, map, settings, paused, setPaused, onSettings, onExi
   const host = useRef<HTMLDivElement>(null);
   const callbacks = useRef({ setPaused, onRecord }); callbacks.current = { setPaused, onRecord };
   const [hud, setHud] = useState(initialHud), [error, setError] = useState<'graphics' | 'car' | 'map' | null>(null);
-  const [mapLoading, setMapLoading] = useState(map === 'akina-night');
+  const [mapLoading, setMapLoading] = useState(true);
   useEffect(() => {
     if (!host.current) return;
     let runtime: GameRuntime;
     try {
-      runtime = new GameRuntime(host.current, car, settings, map, setHud, () => callbacks.current.setPaused(p => !p), (session, combo) => callbacks.current.onRecord(session, combo), error => { console.error('Unable to load the car:', error); setError('car'); }, () => setMapLoading(false), error => { console.error('Unable to load the map:', error); setError('map'); });
+      runtime = new GameRuntime(host.current, car, settings, setHud, () => callbacks.current.setPaused(p => !p), (session, combo) => callbacks.current.onRecord(session, combo), error => { console.error('Unable to load the car:', error); setError('car'); }, () => setMapLoading(false), error => { console.error('Unable to load the map:', error); setError('map'); });
       runtimeRef.current = runtime;
     } catch (e) { console.error('Unable to start 3D driving:', e); setError('graphics'); return; }
     return () => { runtime.dispose(); runtimeRef.current = null; };
     // The runtime owns this driving session; settings are applied separately.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [car.id, map]);
+  }, [car.id]);
   useEffect(() => { runtimeRef.current?.setPaused(paused); }, [paused, runtimeRef]);
   useEffect(() => { runtimeRef.current?.setSettings(settings); }, [settings, runtimeRef]);
 
@@ -50,7 +50,7 @@ export function Drive({ car, map, settings, paused, setPaused, onSettings, onExi
       </div>
       {hud.message && <div className={`score-message ${hud.message.includes('BANKED') ? 'banked' : ''}`}>{hud.message}</div>}
       <aside className="hud-map">
-        <div className="map-heading"><MapPin size={13} /><span>{map === 'akina-night' ? 'AKINA NIGHT' : 'AKINA PASS'}</span><b>N ↑</b></div>
+        <div className="map-heading"><MapPin size={13} /><span>AKINA NIGHT</span><b>N ↑</b></div>
         <svg viewBox={viewBox} aria-label="Mountain road minimap"><path d={route} fill="none" stroke="rgba(240,242,220,.22)" strokeWidth="18" strokeLinecap="round" /><path d={route} fill="none" stroke="#e9ecd6" strokeWidth="7" strokeLinecap="round" /><circle cx={track.points[0].x} cy={track.points[0].z} r="9" fill="#d9f478" /><path d="M0,12 L-7,-7 L0,-3 L7,-7 Z" fill="#d9f478" stroke="#293629" strokeWidth="2" transform={`translate(${hud.x},${hud.z}) rotate(${-hud.heading * 180 / Math.PI})`} /></svg>
         <div className="map-bottom"><span>{(track.length / 1000).toFixed(1)} KM</span><span>OPEN ROAD</span></div>
       </aside>

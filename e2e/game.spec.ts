@@ -111,11 +111,11 @@ test('handbrake drifts earn points, records persist, and focus loss pauses safel
   expect(errors).toEqual([]);
 });
 
-test('all six cars can drive and the painted road asset loads', async ({ page }) => {
+test('all six cars can drive and the mountain map asset loads', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
-  expect((await page.request.get('/asphalt-painted.jpg')).ok()).toBeTruthy();
+  expect((await page.request.get('/maps/akina-night.glb')).ok()).toBeTruthy();
   await page.goto('/');
   await page.getByRole('button', { name: 'PLAY SOLO', exact: true }).click();
   for (const name of ['AE86 TRUENO', 'SAVANNA RX-7', 'RX-7 TYPE R', 'SKYLINE GT-R', 'SKYLINE GT-R LP', 'SAVANNA RX-7 LP']) {

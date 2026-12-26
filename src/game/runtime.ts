@@ -4,9 +4,8 @@ import type { CarConfig } from './cars';
 import type { Settings } from '../store';
 import { DrivingAudio } from './audio';
 import { createCarModel, disposeObject } from './models';
-import { trackForMap, type MapId, type MountainTrack } from './track';
+import { mountainTrack, type MountainTrack } from './track';
 import { bankCombo, createScore, createVehicle, EMPTY_INPUT, recoverVehicle, shiftGear, stepVehicle, type DriveInput } from './simulation';
-import { createWorld } from './world';
 
 export interface HudSnapshot {
   speed: number; gear: number; rpm: number; score: number; combo: number; multiplier: number;
@@ -66,8 +65,8 @@ export class GameRuntime {
   private mapLoading = false;
   private nightLights: THREE.PointLight[] = [];
 
-  constructor(private container: HTMLDivElement, private car: CarConfig, private settings: Settings, private map: MapId, private onHud: (hud: HudSnapshot) => void, private onPause: () => void, private onRecord: (session: number, combo: number) => void, private onModelError: (error: Error) => void, private onMapReady: () => void, private onMapError: (error: Error) => void) {
-    this.track = trackForMap(map);
+  constructor(private container: HTMLDivElement, private car: CarConfig, private settings: Settings, private onHud: (hud: HudSnapshot) => void, private onPause: () => void, private onRecord: (session: number, combo: number) => void, private onModelError: (error: Error) => void, private onMapReady: () => void, private onMapError: (error: Error) => void) {
+    this.track = mountainTrack;
     this.vehicle = createVehicle(this.track);
     this.previousPose = { x: this.vehicle.x, y: this.vehicle.y, z: this.vehicle.z, heading: this.vehicle.heading };
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
@@ -76,15 +75,14 @@ export class GameRuntime {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.container.appendChild(this.renderer.domElement);
     this.renderer.domElement.setAttribute('aria-label', '3D driving view of Mt. Akina');
-    const night = map === 'akina-night';
-    this.scene.background = new THREE.Color(night ? '#101a2a' : '#c8d1b7'); this.scene.fog = new THREE.Fog(night ? '#202e40' : '#a9bba7', night ? 55 : 110, night ? 330 : settings.quality === 'low' ? 320 : 520);
-    this.scene.add(new THREE.HemisphereLight(night ? '#728db4' : '#f8eed0', night ? '#182820' : '#5d766b', night ? .8 : 2.2));
-    this.sun = new THREE.DirectionalLight(night ? '#819ac8' : '#ffe2a6', night ? .8 : 2.8);
+    this.scene.background = new THREE.Color('#101a2a'); this.scene.fog = new THREE.Fog('#202e40', 55, 330);
+    this.scene.add(new THREE.HemisphereLight('#728db4', '#182820', .8));
+    this.sun = new THREE.DirectionalLight('#819ac8', .8);
     this.sun.castShadow = true; this.sun.shadow.mapSize.set(1024, 1024);
     this.sun.shadow.camera.left = -28; this.sun.shadow.camera.right = 28; this.sun.shadow.camera.top = 28; this.sun.shadow.camera.bottom = -28;
     this.sun.shadow.camera.near = 1; this.sun.shadow.camera.far = 240; this.sun.shadow.normalBias = .04; this.sun.shadow.bias = -.0002;
     this.scene.add(this.sun, this.sun.target);
-    if (night) {
+    {
       this.mapLoading = true;
       this.renderer.domElement.dataset.mapReady = 'false';
       new GLTFLoader().load('/maps/akina-night.glb', gltf => {
@@ -119,7 +117,7 @@ export class GameRuntime {
         const light = new THREE.PointLight('#ffb35c', 75, 26, 2);
         this.nightLights.push(light); this.scene.add(light);
       }
-    } else this.scene.add(createWorld(this.track, settings.quality === 'low'));
+    }
     this.carModel = createCarModel(car.id); this.scene.add(this.carModel);
     this.renderer.domElement.dataset.carReady = this.carModel.userData.ready ? 'false' : 'true';
     if (this.carModel.userData.ready) {
@@ -179,7 +177,7 @@ export class GameRuntime {
     this.settings = settings; this.audio.setVolume(settings.volume);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, settings.quality === 'low' ? 1 : 1.75));
     this.renderer.shadowMap.enabled = settings.quality === 'high'; this.resize();
-    (this.scene.fog as THREE.Fog).far = this.map === 'akina-night' ? 330 : settings.quality === 'low' ? 320 : 520;
+    (this.scene.fog as THREE.Fog).far = settings.quality === 'low' ? 260 : 330;
   }
   recover() {
     recoverVehicle(this.vehicle, this.score, this.track);
