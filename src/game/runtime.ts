@@ -14,6 +14,27 @@ export interface HudSnapshot {
   progress: number; x: number; z: number; heading: number; reverse: boolean;
 }
 
+// The Blender noise shader is not represented by glTF. Use a subtle,
+// world-space grain so the visual texture remains independent of UV layout.
+function styleNightAsphalt(material: THREE.MeshStandardMaterial) {
+  // Blender's procedural color nodes cannot be exported to glTF, which
+  // otherwise leaves this material white in the game.
+  material.color.set('#303640');
+  material.roughness = .82;
+  material.metalness = .015;
+  material.onBeforeCompile = shader => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vAsphaltWorld;')
+      .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvAsphaltWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vAsphaltWorld;\nfloat asphaltHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }')
+      .replace('#include <color_fragment>', '#include <color_fragment>\nfloat fineGrain = asphaltHash(floor(vAsphaltWorld.xz * 5.0));\nfloat broadGrain = asphaltHash(floor(vAsphaltWorld.xz * 0.32));\ndiffuseColor.rgb *= 0.94 + 0.08 * fineGrain + 0.04 * broadGrain;')
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = clamp(roughnessFactor + (fineGrain - 0.5) * 0.08, 0.65, 0.98);');
+  };
+  material.customProgramCacheKey = () => 'akina-asphalt-v1';
+  material.needsUpdate = true;
+}
+
 export class GameRuntime {
   private scene = new THREE.Scene();
   private renderer: THREE.WebGLRenderer;
@@ -74,6 +95,13 @@ export class GameRuntime {
         gltf.scene.traverse(object => {
           if (!(object instanceof THREE.Mesh)) return;
           const materials = Array.isArray(object.material) ? object.material : [object.material];
+          for (const material of materials) {
+            if (material instanceof THREE.MeshStandardMaterial && /road[_\s]*surface[_\s]*material/i.test(material.name)) styleNightAsphalt(material);
+            if (material instanceof THREE.MeshStandardMaterial && /center[_\s]*marking[_\s]*material/i.test(material.name)) {
+              material.color.set('#c68b35');
+              material.roughness = .88;
+            }
+          }
           const key = `${object.geometry.uuid}:${materials.map(material => material.uuid).join(',')}`;
           const group = groups.get(key) ?? []; group.push(object); groups.set(key, group);
         });
